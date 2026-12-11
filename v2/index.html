@@ -555,6 +555,7 @@ function displayKm(m){return Math.ceil(m/100)/10;}
 function ruleFor(km){if(km<=5)return 30;if(km<=9)return 60;if(km<=13)return 90;if(km<=17)return 120;return null;}
 function minsText(m){return m==null?'致電中心':m+' 分';}
 function shortName(n){return n.replace(/餐廳$/,'');}
+function routeText(l){return l.from_code===l.to_code?shortName(l.from_name)+' 餐廳補送':shortName(l.from_name)+' → '+shortName(l.to_name);}
 function findByCode(raw){
   const v=String(raw||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
   if(!v)return {state:'empty'};
@@ -585,11 +586,11 @@ function update(){
   const res=$('result');current=null;
   const empty=(txt)=>{res.className='panel result empty';$('result-value').innerHTML='<span class="empty-value">—</span>';$('result-route').textContent=txt;$('add').disabled=true;};
   if(!a||!b){empty('—');return;}
-  if(a.index===b.index){empty('起點與終點相同');return;}
-  const t=trip(a,b);current={a,b,...t};const call=t.minutes==null;
+  const same=a.index===b.index;
+  const t=same?{out:0,back:0,basis:0,minutes:30}:trip(a,b);current={a,b,same,...t};const call=t.minutes==null;
   res.className='panel result'+(call?' call':'');
   $('result-value').innerHTML=call?'<span class="result-call">致電中心</span>':'<b class="result-number">'+t.minutes+'</b><span class="result-unit">分鐘</span>';
-  $('result-route').textContent=shortName(a.shortName)+' → '+shortName(b.shortName);
+  $('result-route').textContent=same?shortName(a.shortName)+'　餐廳補送':shortName(a.shortName)+' → '+shortName(b.shortName);
   $('add').disabled=false;
 }
 
@@ -624,7 +625,7 @@ function renderLogs(){
   $('sum-count').textContent=logs.length;
   $('sum-mins').textContent=total;$('sum-call').textContent=calls;
   const canDel=document.body.dataset.duty==='staff';
-  $('log-list').innerHTML=logs.length?logs.map(l=>{const t=taipeiTime(l.created_at);return '<li class="log-item"><time>'+t+'</time><div class="log-route"><p class="route">'+esc(shortName(l.from_name))+' → '+esc(shortName(l.to_name))+'</p><p class="log-meta"><span class="codes">'+esc(l.from_code.slice(3))+' → '+esc(l.to_code.slice(3))+'</span>'+reqTag(l,canDel)+'</p></div><span class="mins'+(l.minutes==null?' call':'')+'">'+(l.minutes==null?'致電中心':l.minutes+' 分鐘')+'</span>'+(canDel?'<button class="btn del" type="button" data-id="'+esc(l.id)+'">刪除</button>':'')+'</li>';}).join(''):'<li class="log-empty">今天還沒有紀錄</li>';
+  $('log-list').innerHTML=logs.length?logs.map(l=>{const t=taipeiTime(l.created_at);return '<li class="log-item"><time>'+t+'</time><div class="log-route"><p class="route">'+esc(routeText(l))+'</p><p class="log-meta"><span class="codes">'+esc(l.from_code===l.to_code?l.from_code.slice(3):l.from_code.slice(3)+' → '+l.to_code.slice(3))+'</span>'+reqTag(l,canDel)+'</p></div><span class="mins'+(l.minutes==null?' call':'')+'">'+(l.minutes==null?'致電中心':l.minutes+' 分鐘')+'</span>'+(canDel?'<button class="btn del" type="button" data-id="'+esc(l.id)+'">刪除</button>':'')+'</li>';}).join(''):'<li class="log-empty">今天還沒有紀錄</li>';
   document.querySelectorAll('.del').forEach(b=>b.onclick=()=>delLog(b.dataset.id));
   document.querySelectorAll('button.req').forEach(b=>b.onclick=()=>openReq(b.dataset.id));
   renderReqSum();
@@ -644,7 +645,7 @@ function renderReqSum(){
 let reqId=null;
 function openReq(id){
   const l=logs.find(x=>x.id===id);if(!l)return;reqId=id;
-  $('req-route').textContent=taipeiTime(l.created_at)+'　'+shortName(l.from_name)+' → '+shortName(l.to_name);
+  $('req-route').textContent=taipeiTime(l.created_at)+'　'+routeText(l);
   $('req-code').value=l.req_code?l.req_code.slice(3):'';$('req-err').textContent='';showReqName();
   $('req-modal').hidden=false;setTimeout(()=>$('req-code').focus(),30);
 }
@@ -700,21 +701,21 @@ async function addLog(){
   if(!current)return;const c=current,msg=$('log-msg');
   if(!getPw()){openModal(addLog);return;}
   $('add').disabled=true;msg.textContent='新增中…';
-  try{await rpc('t995_transfer_add',{p_password:getPw(),p_from_code:c.a.code,p_from_name:c.a.shortName,p_to_code:c.b.code,p_to_name:c.b.shortName,p_out_km:c.out,p_back_km:c.back,p_minutes:c.minutes});
-    msg.textContent='已加入：'+shortName(c.a.shortName)+' → '+shortName(c.b.shortName);await loadLogs();}
+  try{await rpc('t995_transfer_add2',{p_password:getPw(),p_from_code:c.a.code,p_from_name:c.a.shortName,p_to_code:c.b.code,p_to_name:c.b.shortName,p_out_km:c.out,p_back_km:c.back,p_minutes:c.minutes,p_req_code:c.same?c.a.code:null,p_req_name:c.same?c.a.shortName:null});
+    msg.textContent='已加入：'+(c.same?shortName(c.a.shortName)+' 餐廳補送':shortName(c.a.shortName)+' → '+shortName(c.b.shortName));await loadLogs();}
   catch(e){if(e.bad){setPw('');renderDuty();msg.textContent='值班密碼已變更，請重新登入';openModal(addLog,'login');}else msg.textContent=e.missing?'紀錄功能尚未啟用':'新增失敗，請稍後再試';}
   finally{const b=$('add');if(b)b.disabled=false;}
 }
 async function delLog(id){
   const l=logs.find(x=>x.id===id);if(!l)return;
-  if(!confirm('確定刪除這筆紀錄？\n'+taipeiTime(l.created_at)+'　'+shortName(l.from_name)+' → '+shortName(l.to_name)))return;
+  if(!confirm('確定刪除這筆紀錄？\n'+taipeiTime(l.created_at)+'　'+routeText(l)))return;
   try{await rpc('t995_transfer_delete',{p_password:getPw(),p_id:id});await loadLogs();$('log-msg').textContent='已刪除';}
   catch(e){if(e.bad){setPw('');renderDuty();renderLogs();$('log-msg').textContent='值班密碼已變更，請重新登入';}else $('log-msg').textContent='刪除失敗，請稍後再試';}
 }
 function summaryText(){
   const d=taipeiToday().split('-');const total=logs.reduce((s,l)=>s+(l.minutes||0),0),calls=logs.filter(l=>l.minutes==null).length;
   const head=Number(d[1])+'/'+Number(d[2])+' 調撥匯總（共 '+logs.length+' 筆，合計 '+total+' 分鐘'+(calls?'，另 '+calls+' 筆致電中心':'')+'）';
-  return [head].concat(logs.map((l,i)=>(i+1)+'. '+taipeiTime(l.created_at)+' '+shortName(l.from_name)+' → '+shortName(l.to_name)+'｜'+minsText(l.minutes))).join('\n');
+  return [head].concat(logs.map((l,i)=>(i+1)+'. '+taipeiTime(l.created_at)+' '+routeText(l)+'｜'+minsText(l.minutes))).join('\n');
 }
 async function copySummary(){
   if(!logs.length){$('log-msg').textContent='今天還沒有紀錄可以複製';return;}
