@@ -33,8 +33,7 @@ main{max-width:560px;margin:0 auto;padding:16px;display:grid;gap:14px}
 main.wide{max-width:none}
 main>*{min-width:0}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:14px}
-.names{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
-.names button{padding:0}
+#who{text-align:center;font-size:20px;color:var(--accent)}
 .month{display:flex;align-items:center;justify-content:center;gap:12px}
 .month button{min-width:44px;padding:0;font-size:20px}
 .month strong{font-size:20px;min-width:8em;text-align:center;white-space:nowrap}
@@ -49,6 +48,9 @@ main>*{min-width:0}
 .off{background:#33353b!important;color:var(--muted)}
 .day{background:var(--dayb)!important;color:var(--day)}
 .night{background:var(--nightb)!important;color:var(--night)}
+.adm{background:var(--soft)!important;color:var(--accent)}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.three button{padding:0}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px}
 .seg{display:inline-flex;gap:6px}
@@ -73,7 +75,7 @@ dialog h2{font-size:18px;text-align:center}
 .grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
 .grid4 button{padding:0}
 .sub{text-align:center;color:var(--muted)}
-.person{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center}
+.person{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center}
 .list{display:grid;gap:8px;max-height:45vh;overflow:auto}
 #toast{position:fixed;left:50%;bottom:24px;translate:-50% 0;background:#f3f4f6;color:#111;padding:10px 18px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:20;width:max-content;max-width:90vw;text-align:center}
 #toast.show{opacity:1}
@@ -84,14 +86,21 @@ dialog h2{font-size:18px;text-align:center}
 <body>
 <header><b>KFC</b><h1>管理組給班</h1><button id="logout" hidden>登出</button></header>
 
-<main id="login"><form class="panel" id="loginForm">
+<main id="login" hidden><form class="panel" id="loginForm">
   <input id="pw" type="password" autocomplete="current-password" placeholder="密碼" aria-label="密碼" required>
   <button class="main">進入</button>
 </form></main>
 
+<main id="setup" hidden><form class="panel" id="setupForm">
+  <h2 class="sub">設定管理密碼</h2>
+  <input id="new1" type="password" autocomplete="new-password" minlength="8" maxlength="64" placeholder="新密碼（至少 8 個字）" aria-label="新密碼" required>
+  <input id="new2" type="password" autocomplete="new-password" maxlength="64" placeholder="再輸入一次" aria-label="再輸入一次" required>
+  <button class="main">設定</button>
+</form></main>
+
 <main id="staff" hidden>
-  <section class="panel"><div class="names" id="names"></div></section>
-  <section class="panel" id="fill" hidden>
+  <section class="panel" id="fill">
+    <h2 id="who"></h2>
     <div class="month"><button data-m="-1" aria-label="上個月">‹</button><strong class="mlabel"></strong><button data-m="1" aria-label="下個月">›</button></div>
     <div class="brush" id="brush"></div>
     <div class="cal" id="cal"></div>
@@ -129,16 +138,20 @@ function nextMonth() {            // 預設填下個月（台北時間）
   const [y, m] = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }).split('-').map(Number);
   return m === 12 ? [y + 1, 1] : [y, m + 1];
 }
+const monthKey = () => `${ym[0]}-${String(ym[1]).padStart(2, '0')}`;
+// 這個月不收集給班的人（當兵、餐廳總經理）
+const skipped = m => !!m.skip_from && m.skip_from <= monthKey() + '-01' && monthKey() + '-01' <= (m.skip_to || '9999-12-31');
+const STAFF_FROM = '2027-02';   // 管理組從這個月開始自己填
 let toastT;
 function toast(t) { $('#toast').textContent = t; $('#toast').classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => $('#toast').classList.remove('show'), 2600); }
 
-async function rpc(name, args = {}) {
+async function rpc(name, args = {}, withPw = true) {
   const c = window.SHIFT_CONFIG;
   const r = await fetch(`${c.url}/rest/v1/rpc/t995_shift_${name}`, { method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(c.key ? { apikey: c.key } : {}) },
-    body: JSON.stringify({ p_password: pw, ...args }) });
+    body: JSON.stringify({ ...(withPw ? { p_password: pw } : {}), ...args }) });
   const t = await r.text(), j = t ? JSON.parse(t) : null;
-  if (!r.ok) throw new Error(j && j.message === 'BAD_PASSWORD' ? '密碼不對，請重新登入' : '沒有存取成功，請再試一次');
+  if (!r.ok) throw new Error({ BAD_PASSWORD: '密碼不對，請重新登入', USED: '這組密碼有人用了，請換一組', BAD_LENGTH: '密碼長度不對' }[j && j.message] || '沒有存取成功，請再試一次');
   return j;
 }
 const why = x => x instanceof TypeError ? '連不上網路' : x.message;
@@ -148,7 +161,7 @@ const busy = (btn, fn) => async e => {
   btn.disabled = true;
   try { await fn(e); } catch (x) { toast(why(x)); } finally { btn.disabled = false; }
 };
-const kind = c => c === '休' ? 'off' : !S.parse(c) ? '' : S.parse(c)[0] >= 17 ? 'night' : 'day';
+const kind = c => c === '休' ? 'off' : c === S.ADMIN ? 'adm' : !S.parse(c) ? '' : S.parse(c)[0] >= 17 ? 'night' : 'day';
 const show = c => c === 'ALL' ? '全天' : /^\d\d$/.test(c) ? c + '後' : c || '';
 
 /* ---------- 登入 ---------- */
@@ -158,10 +171,20 @@ async function enter(p, quiet) {
   if (!r) { pw = ''; if (!quiet) toast('密碼不對'); return; }
   ({ role, members } = r);
   sessionStorage.setItem('shift-pw', p);
-  $('#login').hidden = true; $('#logout').hidden = false;
+  if (role === 'staff' && monthKey() < STAFF_FROM) ym = STAFF_FROM.split('-').map(Number);
+  $('#login').hidden = $('#setup').hidden = true; $('#logout').hidden = false;
   $(role === 'admin' ? '#admin' : '#staff').hidden = false;
-  if (role === 'admin') await loadMonth(); else { drawNames(); drawBrush(); }
+  if (role === 'staff') {
+    me = members[0]; $('#who').textContent = me.name; drawBrush();
+    for (let i = 0; i < 12 && skipped(me); i++) ym = ym[1] === 12 ? [ym[0] + 1, 1] : [ym[0], ym[1] + 1];
+  }
+  await loadMonth();
 }
+$('#setupForm').onsubmit = busy($('#setupForm button'), async () => {
+  const p = $('#new1').value;
+  if (p !== $('#new2').value) return toast('兩次輸入不一樣');
+  await rpc('set_admin', { p_old: '', p_new: p }, false); await enter(p);
+});
 $('#loginForm').onsubmit = busy($('#loginForm button'), () => enter($('#pw').value));
 $('#logout').onclick = async () => { if (await leaveOk()) { sessionStorage.removeItem('shift-pw'); dirty = {}; location.reload(); } };
 addEventListener('beforeunload', e => { if (Object.keys(dirty).length) e.preventDefault(); });
@@ -201,8 +224,11 @@ function pickRange(title, done) {
 /* ---------- 月份 ---------- */
 $$('[data-m]').forEach(b => { b.onclick = busy(b, async () => {
   if (!await leaveOk()) return;
+  const old = ym;
   let [y, m] = ym; m += +b.dataset.m;
   ym = m < 1 ? [y - 1, 12] : m > 12 ? [y + 1, 1] : [y, m];
+  if (role === 'staff' && monthKey() < STAFF_FROM) { ym = old; return toast('從 2 月開始填'); }
+  if (me && skipped(me)) { ym = old; return toast('那個月不收集給班'); }
   await loadMonth();
 }); });
 async function loadMonth() {
@@ -225,13 +251,6 @@ async function loadMonth() {
 }
 
 /* ---------- 同仁填給班 ---------- */
-function drawNames() {
-  $('#names').replaceChildren(...members.map(m => {
-    const b = el('button', { textContent: m.name, className: me && me.id === m.id ? 'on' : '' });
-    b.onclick = busy(b, async () => { if (!await leaveOk()) return; me = m; await loadMonth(); drawNames(); $('#fill').hidden = false; });
-    return b;
-  }));
-}
 function drawBrush() {
   const list = [['ALL', '全天'], ['休', '休'], ['1019', '1019'], ['19', '19後'], ['', custom || '自訂']];
   $('#brush').replaceChildren(...list.map(([c, t]) => el('button', {
@@ -240,7 +259,7 @@ function drawBrush() {
 }
 const cur = d => dirty[d] !== undefined ? dirty[d] : mine[d] || '';
 function drawCal() {
-  const pre = `${ym[0]}-${String(ym[1]).padStart(2, '0')}`;
+  const pre = monthKey();
   $('#cal').replaceChildren(...[...WD].map(w => el('span', { textContent: w })), ...days.map(d => {
     const c = cur(d);
     return el('button', { className: `${kind(c)} ${d.startsWith(pre) ? '' : 'other'}`, disabled: locked.has(d),
@@ -273,7 +292,7 @@ function drawGrid() {
   const note = el('tr', {}, el('th', { textContent: '特殊事項' }), ...days.map(d => el('td', { className: 'note' },
     el('button', { textContent: notes[d] || '', ariaLabel: `${d} 特殊事項 ${notes[d] || ''}`, onclick: () => editNote(d) }))));
   const rows = members.map(m => {
-    const miss = days.some(d => !avail[m.id][d]);
+    const miss = !skipped(m) && days.some(d => !avail[m.id][d]);
     return el('tr', {}, el('th', { className: !isS && miss ? 'todo' : '', textContent: m.name }), ...days.map(d => {
       const c = data[m.id][d] || '', bad = isS && res.bad[m.id][d];
       return el('td', { className: bad ? 'bad' : kind(c), title: bad || '' },
@@ -307,7 +326,8 @@ function editCell(m, d) {
     const b = el('button', { textContent: isS ? c : show(c), className: c === now ? 'on' : '' }); b.onclick = busy(b, () => save(c)); return b;
   }));
   const clear = el('button', { textContent: '清空' }); clear.onclick = busy(clear, () => save(''));
-  const kids = [g, el('div', { className: 'two' }, clear, el('button', { textContent: '自訂時間',
+  const adm = el('button', { textContent: S.ADMIN, className: now === S.ADMIN ? 'on' : '' }); adm.onclick = busy(adm, () => save(S.ADMIN));
+  const kids = [g, el('div', { className: 'three' }, adm, clear, el('button', { textContent: '自訂時間',
     onclick: () => pickRange(title, c => save(c).catch(x => toast(why(x)))) }))];
   if (isS) kids.unshift(el('div', { className: 'sub', textContent: `給班：${show(avail[m.id][d]) || '未填'}` }));
   dialog(title, ...kids);
@@ -317,7 +337,7 @@ $('#run').onclick = busy($('#run'), async () => {
   if (!days.some(d => members.some(m => avail[m.id][d]))) return toast('這個月還沒有人給班');
   let todo = weeks().filter(w => !hasSched(w));
   if (!todo.length) { if (!await ask('這個月已經排過，要整月重排嗎？', '重排')) return; todo = weeks(); }
-  const miss = members.filter(m => todo.flat().some(d => !avail[m.id][d]));
+  const miss = members.filter(m => !skipped(m) && todo.flat().some(d => !avail[m.id][d]));
   if (miss.length && !await ask(`還沒填完：${miss.map(m => m.name).join('、')}`, '照樣排班')) return;
   await new Promise(r => setTimeout(r, 30));
   const rows = [];
@@ -350,18 +370,32 @@ function editPeople() {
   const name = el('input', { placeholder: '姓名', ariaLabel: '姓名', maxLength: 20 }), title = el('input', { value: 'PTSS', ariaLabel: '職稱', maxLength: 20 });
   const add = el('button', { className: 'main', textContent: '新增' });
   const reload = async () => { members = (await rpc('login')).members; await loadMonth(); editPeople(); };
+  const own = el('button', { textContent: '改管理密碼', onclick: () => editPw('管理密碼', 8, async p => {
+    await rpc('set_admin', { p_old: pw, p_new: p }, false); pw = p; sessionStorage.setItem('shift-pw', p); }) });
   add.onclick = busy(add, async () => { if (!name.value.trim()) return toast('請填姓名');
     await rpc('save_member', { p_id: null, p_name: name.value, p_title: title.value, p_active: true }); await reload(); });
   dialog('名單', el('div', { className: 'list' }, ...members.map(m => {
     const b = el('button', { textContent: '移出' });
     b.onclick = busy(b, async () => { if (!await ask(`把${m.name}移出名單？`, '移出')) return editPeople();
       await rpc('save_member', { p_id: m.id, p_name: m.name, p_title: m.title, p_active: false }); await reload(); });
-    return el('div', { className: 'person' }, el('span', { textContent: `${m.name}　${m.title}` }), b);
-  })), el('div', { className: 'two' }, name, title), add);
+    const k = el('button', { textContent: m.has_pw ? '改密碼' : '設密碼', className: m.has_pw ? '' : 'on',
+      onclick: () => editPw(`${m.name}的密碼`, 6, p => rpc('set_member_pw', { p_id: m.id, p_new: p })) });
+    return el('div', { className: 'person' }, el('span', { textContent: m.name }), k, b);
+  })), el('div', { className: 'two' }, name, title), el('div', { className: 'two' }, own, add));
+}
+function editPw(title, min, save) {
+  const i = el('input', { placeholder: `至少 ${min} 個字`, ariaLabel: title, maxLength: 64, autocomplete: 'off' });
+  const ok = el('button', { className: 'main', textContent: '儲存' });
+  ok.onclick = busy(ok, async () => { if (i.value.length < min) return toast(`至少 ${min} 個字`);
+    await save(i.value); members = (await rpc('login')).members; toast('密碼設好了'); editPeople(); });
+  dialog(title, i, ok); i.focus();
 }
 
 const saved = sessionStorage.getItem('shift-pw');
-if (saved) enter(saved, true).catch(() => toast('連不上資料庫'));
+(async () => {
+  if (saved) await enter(saved, true);
+  if (!role) $(await rpc('ready', {}, false) ? '#login' : '#setup').hidden = false;
+})().catch(x => { $('#login').hidden = !!role; toast(why(x)); });
 </script>
 </body>
 </html>

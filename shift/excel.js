@@ -1,6 +1,6 @@
 // 匯出 Excel：版面照公版 TWI995（日期列、特殊事項三列、每人兩列）
 (function () {
-  const FONT = '微軟正黑體', GREY = 'FFA6A6A6', RED = 'FFFFC7CE';
+  const FONT = '微軟正黑體', GREY = 'FFA6A6A6', YELLOW = 'FFFFFF00', RED = 'FFFFC7CE';
   const thin = { style: 'thin' }, medium = { style: 'medium' };
   const center = { horizontal: 'center', vertical: 'middle', wrapText: true };
   const val = c => /^\d+$/.test(c || '') ? Number(c) : (c || null);
@@ -34,7 +34,7 @@
       ws.mergeCells(r, 1, r + 1, 1);
       days.forEach((d, i) => {
         const c = (codes[m.id] || {})[d] || '';
-        put(r, i + 2, val(c), 16, bad && bad[m.id][d] ? RED : c === '休' ? GREY : null);
+        put(r, i + 2, val(c), 16, bad && bad[m.id][d] ? RED : c === '休' ? GREY : c === Scheduler.ADMIN ? YELLOW : null);
         put(r + 1, i + 2, null, 16);
       });
     });

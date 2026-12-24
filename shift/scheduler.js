@@ -34,6 +34,8 @@
     m = /^(\d{2})$/.exec(c);
     return m && +m[1] < CLOSE ? [+m[1], CLOSE] : null;
   }
+  const ADMIN = '行政';                                  // 有上班，但不列入值班人數
+  const working = c => c === ADMIN || !!parse(c);
   const toCode = s => s ? pad(s[0]) + pad(s[1]) : '休';
 
   // 一段給班可以排成哪些班
@@ -79,10 +81,11 @@
     };
   }
 
-  // 排一週。opts[i][d]=可排的班；streak[i]=到上週日為止連上幾天；lates[i]=前面已排的打烊班數
-  function solveWeek(opts, streak, lates, lastNeed, seed) {
+  // 排一週。adm[i][d]=行政日；opts[i][d]=可排的班；streak[i]=到上週日為止連上幾天；lates[i]=前面已排的打烊班數
+  function solveWeek(opts, adm, streak, lates, lastNeed, seed) {
     const P = opts.length, rand = rng(seed);
-    const target = opts.map(o => Math.min(MAX_DAYS, o.filter(x => x.length).length));
+    const cap = adm.map(a => Math.max(0, MAX_DAYS - a.filter(Boolean).length));   // 行政日也算上班天數
+    const target = opts.map((o, i) => Math.min(cap[i], o.filter(x => x.length).length));
 
     const dayCost = (cur, d) => {
       let cost = 0;
@@ -98,9 +101,11 @@
       let cost = 0, run = streak[i], n = 0, late = lates[i];
       for (let d = 0; d < 7; d++) {
         const s = row[d];
-        if (!s) { run = 0; continue; }
-        n++; run++;
+        if (!s && !adm[i][d]) { run = 0; continue; }
+        run++;
         if (run > MAX_STREAK) cost += 300;
+        if (!s) continue;
+        n++;
         if (s[1] - s[0] === LONG && s[1] >= 22) late++;
         const next = d < 6 && row[d + 1];
         if (next && s[1] >= 22 && next[0] <= 10) cost += 6;     // 打烊接開店
@@ -129,8 +134,9 @@
         if (val === old) continue;
         // 已滿五天時，用「換一天休」的方式移動
         let d2 = -1, old2 = null;
-        if (val && !old && days[i] >= MAX_DAYS) {
+        if (val && !old && days[i] >= cap[i]) {
           const w = []; for (let x = 0; x < 7; x++) if (cur[i][x]) w.push(x);
+          if (!w.length) continue;
           d2 = w[(rand() * w.length) | 0]; old2 = cur[i][d2]; cur[i][d2] = null;
         }
         cur[i][d] = val;
@@ -151,16 +157,17 @@
   function schedule({ members, avail, fixed = {}, days, lastNeed = 1, seed = 1 }) {
     const out = {}, lates = members.map(() => 0);
     members.forEach(m => { out[m.id] = {}; });
-    const worked = (m, d) => !!parse((out[m.id][d] !== undefined ? out[m.id] : fixed[m.id] || {})[d]);
+    const worked = (m, d) => working((out[m.id][d] !== undefined ? out[m.id] : fixed[m.id] || {})[d]);
     for (let w = 0; w < days.length; w += 7) {
       const week = days.slice(w, w + 7);
       const opts = members.map(m => week.map(d => options((avail[m.id] || {})[d])));
       const streak = members.map(m => { let n = 0; while (n < 7 && worked(m, addDays(week[0], -1 - n))) n++; return n; });
-      const res = solveWeek(opts, streak, lates, lastNeed, seed * 7919 + w);
+      const adm = members.map(m => week.map(d => (avail[m.id] || {})[d] === ADMIN));
+      const res = solveWeek(opts, adm, streak, lates, lastNeed, seed * 7919 + w);
       members.forEach((m, i) => week.forEach((d, x) => {
         const s = res[i][x];
         if (s && s[1] - s[0] === LONG && s[1] >= 22) lates[i]++;
-        out[m.id][d] = s ? toCode(s) : ((avail[m.id] || {})[d] ? '休' : '');
+        out[m.id][d] = adm[i][x] ? ADMIN : s ? toCode(s) : ((avail[m.id] || {})[d] ? '休' : '');
       }));
     }
     return out;
@@ -177,10 +184,12 @@
     members.forEach(m => {
       bad[m.id] = {};
       for (let w = 0; w < days.length; w += 7) {
-        const week = days.slice(w, w + 7), on = week.filter(d => parse(get(m, d)));
+        const week = days.slice(w, w + 7), on = week.filter(d => working(get(m, d)));
         if (on.length > MAX_DAYS) on.forEach(d => { bad[m.id][d] = '休不到兩天'; });
         on.forEach(d => {
-          const s = parse(get(m, d)), a = parse((avail[m.id] || {})[d]);
+          const s = parse(get(m, d));
+          if (!s) return;
+          const a = parse((avail[m.id] || {})[d]);
           if (!a || s[0] < a[0] || s[1] > a[1]) bad[m.id][d] = '不在給班時段';
         });
       }
@@ -188,5 +197,5 @@
     return { byDay, bad };
   }
 
-  return { OPEN, CLOSE, MAX_DAYS, addDays, weekday, monthDays, parse, toCode, options, coverage, gaps, schedule, check };
+  return { OPEN, CLOSE, MAX_DAYS, ADMIN, working, addDays, weekday, monthDays, parse, toCode, options, coverage, gaps, schedule, check };
 });
