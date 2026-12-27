@@ -10,7 +10,7 @@
   --bg:#111214;--panel:#1b1c20;--well:#141518;--button:#25272c;--hover:#30333a;
   --text:#f3f4f6;--muted:#a3a7b0;--line:#2c2f36;--line2:#3c4049;
   --red:#d0223f;--accent:#f5d58a;--soft:#3a3220;
-  --day:#8fd3a8;--dayb:#1f3327;--night:#a9c0ff;--nightb:#232b42;--bad:#ff8a9a;--badb:#4a1f28;
+  --day:#f5e27a;--dayb:#3b3512;--night:#a9c0ff;--nightb:#232b42;--bad:#ff8a9a;--badb:#4a1f28;
   color-scheme:dark}
 *{box-sizing:border-box;margin:0}
 [hidden]{display:none!important}
@@ -48,6 +48,7 @@ main>*{min-width:0}
 .off{background:#33353b!important;color:var(--muted)}
 .day{background:var(--dayb)!important;color:var(--day)}
 .night{background:var(--nightb)!important;color:var(--night)}
+.both{background:linear-gradient(var(--dayb) 50%,var(--nightb) 50%)!important}
 .adm{background:var(--soft)!important;color:var(--accent)}
 .three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .three button{padding:0}
@@ -64,6 +65,7 @@ thead th:first-child{z-index:3}
 td:nth-child(7n+1),th:nth-child(7n+1){border-right:2px solid var(--line2)}
 td button{width:100%;min-height:42px;padding:0 2px;border:0;border-radius:0;background:transparent;font-size:14px}
 td.note button{white-space:pre-line;font-size:12px;line-height:1.2;color:var(--accent);min-width:58px;padding:4px 2px}
+td small{display:block;font-size:11px;line-height:1.1}
 td.bad,td.short{background:var(--badb)!important;color:var(--bad)}
 td.short,td.ok{font-size:12px;line-height:1.25;white-space:pre-line}
 td.ok{color:var(--day)}
@@ -75,7 +77,10 @@ dialog h2{font-size:18px;text-align:center}
 .grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
 .grid4 button{padding:0}
 .sub{text-align:center;color:var(--muted)}
-.person{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center}
+.person{display:grid;grid-template-columns:1fr auto auto auto;gap:6px;align-items:center}
+.person button{padding:0 10px}
+.facts{display:grid;gap:12px;text-align:center;max-height:60vh;overflow:auto}
+.facts b{display:block;color:var(--accent)}
 .list{display:grid;gap:8px;max-height:45vh;overflow:auto}
 #toast{position:fixed;left:50%;bottom:24px;translate:-50% 0;background:#f3f4f6;color:#111;padding:10px 18px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:20;width:max-content;max-width:90vw;text-align:center}
 #toast.show{opacity:1}
@@ -114,6 +119,7 @@ dialog h2{font-size:18px;text-align:center}
     <div class="seg"><button data-v="avail">給班</button><button data-v="sched">班表</button></div>
     <div class="seg"><button data-need="1">22 點後 1 人</button><button data-need="2">2 人</button></div>
     <button class="main" id="run">排班</button>
+    <button id="facts">整理</button>
     <button id="export">匯出 Excel</button>
     <button id="people">名單</button>
   </div>
@@ -132,7 +138,7 @@ const S = Scheduler, WD = '一二三四五六日';
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
 let pw = '', role = '', members = [], me = null, view = 'avail';
 let ym = nextMonth(), days = [], mine = {}, locked = new Set(), dirty = {}, brush = 'ALL', custom = '';
-let avail = {}, sched = {}, notes = {}, lastNeed = 1;
+let avail = {}, sched = {}, pins = {}, notes = {}, lastNeed = 1;
 
 function nextMonth() {            // 預設填下個月（台北時間）
   const [y, m] = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }).split('-').map(Number);
@@ -161,7 +167,10 @@ const busy = (btn, fn) => async e => {
   btn.disabled = true;
   try { await fn(e); } catch (x) { toast(why(x)); } finally { btn.disabled = false; }
 };
-const kind = c => c === '休' ? 'off' : c === S.ADMIN ? 'adm' : !S.parse(c) ? '' : S.parse(c)[0] >= 17 ? 'night' : 'day';
+const kind = c => c === '休' ? 'off' : c === S.ADMIN ? 'adm' : c === 'ALL' ? 'day' : ({ E: 'day', L: 'night', N: 'both' })[S.type(c)] || '';   // 早班黃、晚班藍、一整天兩色
+// 這天該填而沒填（只排假日的人平日不用填）
+const blank = (m, d, c) => !c && !(m.rules && m.rules.weekend && S.weekday(d) < 5);
+const md = d => `${+d.slice(5, 7)}/${+d.slice(8)}`;
 const show = c => c === 'ALL' ? '全天' : /^\d\d$/.test(c) ? c + '後' : c || '';
 
 /* ---------- 登入 ---------- */
@@ -238,10 +247,10 @@ async function loadMonth() {
   if (role === 'admin') {
     // 多讀前一週，跨月連上天數才算得到
     const r = await rpc('all', { ...range, p_from: S.addDays(days[0], -7) });
-    avail = {}; sched = {}; notes = r.notes; lastNeed = r.last_need;
-    members.forEach(m => { avail[m.id] = {}; sched[m.id] = {}; });
+    avail = {}; sched = {}; pins = {}; notes = r.notes; lastNeed = r.last_need;
+    members.forEach(m => { avail[m.id] = {}; sched[m.id] = {}; pins[m.id] = {}; });
     r.avail.forEach(([m, d, c]) => { if (avail[m]) avail[m][d] = c; });
-    r.sched.forEach(([m, d, c]) => { if (sched[m]) sched[m][d] = c; });
+    r.sched.forEach(([m, d, c, p]) => { if (sched[m]) { sched[m][d] = c; if (p) pins[m][d] = c; } });
     drawGrid();
   } else if (me) {
     const r = await rpc('mine', { p_member: me.id, ...range });
@@ -269,13 +278,13 @@ function drawCal() {
   }));
   $('#send').disabled = !Object.keys(dirty).length;
 }
-$('#fillRest').onclick = () => { days.forEach(d => { if (!cur(d) && !locked.has(d)) dirty[d] = brush; }); drawCal(); };
+$('#fillRest').onclick = () => { days.forEach(d => { if (blank(me, d, cur(d)) && !locked.has(d)) dirty[d] = brush; }); drawCal(); };
 $('#send').onclick = async () => {
   const b = $('#send'); b.disabled = true;
   try {
     const n = Object.keys(dirty).length, saved = await rpc('save_avail', { p_member: me.id, p_days: dirty });
     await loadMonth();
-    const left = days.filter(d => !mine[d] && !locked.has(d)).length;
+    const left = days.filter(d => blank(me, d, mine[d]) && !locked.has(d)).length;
     toast(saved < n ? '有幾天已排好班，沒有改到' : left ? `已送出，還有 ${left} 天沒填` : '已送出，整個月都填好了');
   } catch (x) { toast(why(x)); b.disabled = false; }
 };
@@ -292,11 +301,12 @@ function drawGrid() {
   const note = el('tr', {}, el('th', { textContent: '特殊事項' }), ...days.map(d => el('td', { className: 'note' },
     el('button', { textContent: notes[d] || '', ariaLabel: `${d} 特殊事項 ${notes[d] || ''}`, onclick: () => editNote(d) }))));
   const rows = members.map(m => {
-    const miss = !skipped(m) && days.some(d => !avail[m.id][d]);
+    const miss = !skipped(m) && days.some(d => blank(m, d, avail[m.id][d]));
     return el('tr', {}, el('th', { className: !isS && miss ? 'todo' : '', textContent: m.name }), ...days.map(d => {
       const c = data[m.id][d] || '', bad = isS && res.bad[m.id][d];
       return el('td', { className: bad ? 'bad' : kind(c), title: bad || '' },
-        el('button', { textContent: isS ? c : show(c), ariaLabel: `${m.name} ${d} ${c || '空白'}`, onclick: () => editCell(m, d) }));
+        el('button', { ariaLabel: `${m.name} ${d} ${c || '空白'}`, onclick: () => editCell(m, d) }, isS ? c : show(c),
+          ...(isS && (res.pair[m.id] || {})[d] ? [el('small', { textContent: 'T-RD' })] : [])));
     }));
   });
   const foot = isS && hasSched(days) ? [el('tr', {}, el('th', { textContent: '值班人數' }), ...days.map(d => {
@@ -317,11 +327,11 @@ function editNote(d) {
 function editCell(m, d) {
   const isS = view === 'sched', title = `${m.name} ${+d.slice(5, 7)}/${+d.slice(8)}（${WD[S.weekday(d)]}）`;
   const save = async c => {
-    if (isS) await rpc('save_sched', { p_rows: [[m.id, d, c]] }); else await rpc('save_avail', { p_member: m.id, p_days: { [d]: c } });
-    (isS ? sched : avail)[m.id][d] = c; $('#dlg').close(); drawGrid();
+    if (isS) await rpc('save_sched', { p_rows: [[m.id, d, c, !!c]] }); else await rpc('save_avail', { p_member: m.id, p_days: { [d]: c } });
+    (isS ? sched : avail)[m.id][d] = c; if (isS) { if (c) pins[m.id][d] = c; else delete pins[m.id][d]; } $('#dlg').close(); drawGrid();
   };
   const now = (isS ? sched : avail)[m.id][d] || '';
-  const codes = isS ? ['休', '1019', '1322', '1422', '1423', '1523', '1922', '1923'] : ['ALL', '休', '1019', '19'];
+  const codes = isS ? ['休', '1019', '1322', '1423', '1022', '1123', '1922', '1923'] : ['ALL', '休', '1019', '19'];
   const g = el('div', { className: 'grid4' }, ...codes.map(c => {
     const b = el('button', { textContent: isS ? c : show(c), className: c === now ? 'on' : '' }); b.onclick = busy(b, () => save(c)); return b;
   }));
@@ -335,22 +345,47 @@ function editCell(m, d) {
 
 $('#run').onclick = busy($('#run'), async () => {
   if (!days.some(d => members.some(m => avail[m.id][d]))) return toast('這個月還沒有人給班');
-  let todo = weeks().filter(w => !hasSched(w));
-  if (!todo.length) { if (!await ask('這個月已經排過，要整月重排嗎？', '重排')) return; todo = weeks(); }
-  const miss = members.filter(m => !skipped(m) && todo.flat().some(d => !avail[m.id][d]));
+  let todo = weeks().filter(w => !hasSched(w)).flat();
+  if (!todo.length) {
+    if (!await ask('重排這個月？手動改過的班會留著', '重排')) return;
+    todo = days.filter(d => d.startsWith(monthKey()));
+  }
+  const miss = members.filter(m => !skipped(m) && todo.some(d => blank(m, d, avail[m.id][d])));
   if (miss.length && !await ask(`還沒填完：${miss.map(m => m.name).join('、')}`, '照樣排班')) return;
   await new Promise(r => setTimeout(r, 30));
-  const rows = [];
-  // 一週一週排，前面已排好的週會算進連上天數
-  todo.forEach((w, i) => {
-    const r = S.schedule({ members, avail, fixed: sched, days: w, lastNeed, seed: Date.now() % 1e6 + i });
-    members.forEach(m => w.forEach(d => { sched[m.id][d] = r[m.id][d]; rows.push([m.id, d, r[m.id][d]]); }));
-  });
+  // 不在這次範圍的日子照原本的班，手動改過的也不動
+  const keep = {};
+  members.forEach(m => { keep[m.id] = { ...pins[m.id] }; days.forEach(d => { if (!todo.includes(d)) keep[m.id][d] = sched[m.id][d] || ''; }); });
+  const plan = useBoss => S.schedule({ members, avail, prev: sched, pins: keep, days, lastNeed, useBoss });
+  let r = plan(true);
+  if (r.ask.length && !await askBoss(r.ask)) r = plan(false);
+  const rows = members.flatMap(m => todo.map(d => [m.id, d, r.sched[m.id][d], pins[m.id][d] !== undefined]));
   try { await rpc('save_sched', { p_rows: rows }); } catch (x) { await loadMonth(); throw x; }
+  rows.forEach(([m, d, c]) => { sched[m][d] = c; });
   view = 'sched'; drawGrid();
   const res = S.check({ members, avail, sched, days, lastNeed }), n = days.filter(d => res.byDay[d].gaps.length).length;
   toast(n ? `排好了，有 ${n} 天人不夠` : '排好了，每小時人數都夠');
 });
+// 其他人都補不了的日子，先問總經理
+const askBoss = list => new Promise(ok => {
+  let v = false;
+  dialog('需要你值班', el('div', { className: 'facts' }, ...list.map(x => el('span', { textContent: `${md(x.day)}（${WD[S.weekday(x.day)]}）${x.code}` }))),
+    el('div', { className: 'two' }, el('button', { textContent: '先不排我', onclick: () => $('#dlg').close() }),
+      el('button', { textContent: '排進去', className: 'main', onclick: () => { v = true; $('#dlg').close(); } })));
+  $('#dlg').addEventListener('close', () => ok(v), { once: true });
+});
+$('#facts').onclick = () => {
+  if (!hasSched(days)) return toast('還沒排班');
+  const res = S.check({ members, avail, sched, days, lastNeed }), boss = members.find(S.isBoss);
+  const block = (t, list) => list.length ? [el('div', {}, el('b', { textContent: t }), ...list.map(x => el('div', { textContent: x })))] : [];
+  const kids = [
+    ...block('缺人', days.filter(d => res.byDay[d].gaps.length).map(d => `${md(d)} ${res.byDay[d].gaps.map(g => `${g.from}–${g.to} 缺 ${g.short} 人`).join('、')}`)),
+    ...block(`${boss ? boss.name : ''}值班`, boss ? days.filter(d => S.parse(sched[boss.id][d])).map(d => `${md(d)}（${WD[S.weekday(d)]}）${sched[boss.id][d]}`) : []),
+    ...block('12 小時', res.long.map(x => `${x.m.name} ${x.days.map(md).join('、')}`)),
+    ...block('一週上六天', res.six.map(x => `${x.m.name} ${md(x.day)} 那週`)),
+    ...block('報表要換人', res.close.map(md))];
+  dialog('整理', el('div', { className: 'facts' }, ...(kids.length ? kids : [el('div', { textContent: '沒有要處理的' })])));
+};
 
 let excelLib;
 const loadExcel = () => excelLib ||= new Promise((ok, no) => document.head.append(el('script', { src: 'vendor/exceljs.min.js', onload: ok,
@@ -380,8 +415,20 @@ function editPeople() {
       await rpc('save_member', { p_id: m.id, p_name: m.name, p_title: m.title, p_active: false }); await reload(); });
     const k = el('button', { textContent: m.has_pw ? '改密碼' : '設密碼', className: m.has_pw ? '' : 'on',
       onclick: () => editPw(`${m.name}的密碼`, 6, p => rpc('set_member_pw', { p_id: m.id, p_new: p })) });
-    return el('div', { className: 'person' }, el('span', { textContent: m.name }), k, b);
+    const u = el('button', { textContent: '規則', className: Object.keys(m.rules || {}).length ? 'on' : '', onclick: () => editRules(m) });
+    return el('div', { className: 'person' }, el('span', { textContent: m.name }), u, k, b);
   })), el('div', { className: 'two' }, name, title), el('div', { className: 'two' }, own, add));
+}
+function editRules(m) {
+  const v = { ...m.rules };
+  const t = [['late', '晚班優先'], ['no_close', '不做報表'], ['weekend', '只排假日']].map(([k, n]) => {
+    const b = el('button', { textContent: n, className: v[k] ? 'on' : '', onclick: () => { v[k] = !v[k]; b.classList.toggle('on', v[k]); } }); return b;
+  });
+  const day = el('input', { type: 'date', value: v.train_to || '', ariaLabel: '可獨立派單日' });
+  const ok = el('button', { className: 'main', textContent: '儲存' });
+  ok.onclick = busy(ok, async () => { await rpc('save_rules', { p_id: m.id, p_rules: { ...v, train_to: day.value } });
+    members = (await rpc('login')).members; drawGrid(); editPeople(); });
+  dialog(m.name, el('div', { className: 'three' }, ...t), el('span', { className: 'sub', textContent: '可獨立派單日' }), day, ok);
 }
 function editPw(title, min, save) {
   const i = el('input', { placeholder: `至少 ${min} 個字`, ariaLabel: title, maxLength: 64, autocomplete: 'off' });
