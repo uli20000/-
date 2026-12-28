@@ -77,7 +77,7 @@ dialog h2{font-size:18px;text-align:center}
 .grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
 .grid4 button{padding:0}
 .sub{text-align:center;color:var(--muted)}
-.person{display:grid;grid-template-columns:1fr auto auto auto;gap:6px;align-items:center}
+.person{display:grid;grid-template-columns:1fr 1fr auto;gap:6px;align-items:center}
 .person button{padding:0 10px}
 .facts{display:grid;gap:12px;text-align:center;max-height:60vh;overflow:auto}
 .facts b{display:block;color:var(--accent)}
@@ -92,15 +92,24 @@ dialog h2{font-size:18px;text-align:center}
 <header><b>KFC</b><h1>管理組給班</h1><button id="logout" hidden>登出</button></header>
 
 <main id="login" hidden><form class="panel" id="loginForm">
+  <input id="acct" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="帳號" aria-label="帳號" maxlength="40" required>
   <input id="pw" type="password" autocomplete="current-password" placeholder="密碼" aria-label="密碼" required>
   <button class="main">進入</button>
 </form></main>
 
 <main id="setup" hidden><form class="panel" id="setupForm">
   <h2 class="sub">設定管理密碼</h2>
+  <input id="acct1" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="帳號" aria-label="帳號" maxlength="40" required>
   <input id="new1" type="password" autocomplete="new-password" minlength="8" maxlength="64" placeholder="新密碼（至少 8 個字）" aria-label="新密碼" required>
   <input id="new2" type="password" autocomplete="new-password" maxlength="64" placeholder="再輸入一次" aria-label="再輸入一次" required>
   <button class="main">設定</button>
+</form></main>
+
+<main id="change" hidden><form class="panel" id="changeForm">
+  <h2 class="sub">請先改密碼</h2>
+  <input id="chg1" type="password" autocomplete="new-password" minlength="8" maxlength="64" placeholder="新密碼（至少 8 個字）" aria-label="新密碼" required>
+  <input id="chg2" type="password" autocomplete="new-password" maxlength="64" placeholder="再輸入一次" aria-label="再輸入一次" required>
+  <button class="main">改密碼</button>
 </form></main>
 
 <main id="staff" hidden>
@@ -111,6 +120,7 @@ dialog h2{font-size:18px;text-align:center}
     <div class="cal" id="cal"></div>
     <div class="two"><button id="fillRest">空白全填</button><button class="main" id="send">送出</button></div>
   </section>
+  <button id="mypw">改密碼</button>
 </main>
 
 <main id="admin" class="wide" hidden>
@@ -157,7 +167,8 @@ async function rpc(name, args = {}, withPw = true) {
     headers: { 'Content-Type': 'application/json', ...(c.key ? { apikey: c.key } : {}) },
     body: JSON.stringify({ ...(withPw ? { p_password: pw } : {}), ...args }) });
   const t = await r.text(), j = t ? JSON.parse(t) : null;
-  if (!r.ok) throw new Error({ BAD_PASSWORD: '密碼不對，請重新登入', USED: '這組密碼有人用了，請換一組', BAD_LENGTH: '密碼長度不對' }[j && j.message] || '沒有存取成功，請再試一次');
+  if (!r.ok) throw new Error({ BAD_PASSWORD: '帳號或密碼不對', MUST_CHANGE: '請重新登入並改密碼', USED: '這個帳號有人用了', BAD_LENGTH: '密碼至少 8 個字',
+    SAME: '不能用原本或預設的密碼', NO_DEFAULT: '請先設定預設密碼', BAD_ACCOUNT: '帳號只能用英文、數字' }[j && j.message] || '沒有存取成功，請再試一次');
   return j;
 }
 const why = x => x instanceof TypeError ? '連不上網路' : x.message;
@@ -174,14 +185,20 @@ const md = d => `${+d.slice(5, 7)}/${+d.slice(8)}`;
 const show = c => c === 'ALL' ? '全天' : /^\d\d$/.test(c) ? c + '後' : c || '';
 
 /* ---------- 登入 ---------- */
+const cred = (a, p) => a.trim() + '\n' + p;   // 每次連線都帶帳號＋密碼
+async function changePw(p) {
+  await rpc('change_pw', { p_new: p });
+  pw = cred(pw.split('\n')[0], p); sessionStorage.setItem('shift-pw', pw);
+}
 async function enter(p, quiet) {
   pw = p;
   const r = await rpc('login');
-  if (!r) { pw = ''; if (!quiet) toast('密碼不對'); return; }
+  if (!r) { pw = ''; if (!quiet) toast('帳號或密碼不對'); return; }
   ({ role, members } = r);
   sessionStorage.setItem('shift-pw', p);
   if (role === 'staff' && monthKey() < STAFF_FROM) ym = STAFF_FROM.split('-').map(Number);
-  $('#login').hidden = $('#setup').hidden = true; $('#logout').hidden = false;
+  $('#login').hidden = $('#setup').hidden = $('#change').hidden = true; $('#logout').hidden = false;
+  if (role === 'change') { $('#change').hidden = false; $('#chg1').focus(); return; }
   $(role === 'admin' ? '#admin' : '#staff').hidden = false;
   if (role === 'staff') {
     me = members[0]; $('#who').textContent = me.name; drawBrush();
@@ -192,9 +209,14 @@ async function enter(p, quiet) {
 $('#setupForm').onsubmit = busy($('#setupForm button'), async () => {
   const p = $('#new1').value;
   if (p !== $('#new2').value) return toast('兩次輸入不一樣');
-  await rpc('set_admin', { p_old: '', p_new: p }, false); await enter(p);
+  await rpc('first_admin', { p_account: $('#acct1').value, p_new: p }, false); await enter(cred($('#acct1').value, p));
 });
-$('#loginForm').onsubmit = busy($('#loginForm button'), () => enter($('#pw').value));
+$('#changeForm').onsubmit = busy($('#changeForm button'), async () => {
+  const p = $('#chg1').value;
+  if (p !== $('#chg2').value) return toast('兩次輸入不一樣');
+  await changePw(p); await enter(pw);
+});
+$('#loginForm').onsubmit = busy($('#loginForm button'), () => enter(cred($('#acct').value, $('#pw').value)));
 $('#logout').onclick = async () => { if (await leaveOk()) { sessionStorage.removeItem('shift-pw'); dirty = {}; location.reload(); } };
 addEventListener('beforeunload', e => { if (Object.keys(dirty).length) e.preventDefault(); });
 
@@ -400,42 +422,56 @@ $('#export').onclick = busy($('#export'), async () => {
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 });
 
+$('#mypw').onclick = () => editMyPw(() => $('#dlg').close());
 $('#people').onclick = () => editPeople();
+const reload = async () => { members = (await rpc('login')).members; await loadMonth(); };
 function editPeople() {
   const name = el('input', { placeholder: '姓名', ariaLabel: '姓名', maxLength: 20 }), title = el('input', { value: 'PTSS', ariaLabel: '職稱', maxLength: 20 });
   const add = el('button', { className: 'main', textContent: '新增' });
-  const reload = async () => { members = (await rpc('login')).members; await loadMonth(); editPeople(); };
-  const own = el('button', { textContent: '改管理密碼', onclick: () => editPw('管理密碼', 8, async p => {
-    await rpc('set_admin', { p_old: pw, p_new: p }, false); pw = p; sessionStorage.setItem('shift-pw', p); }) });
   add.onclick = busy(add, async () => { if (!name.value.trim()) return toast('請填姓名');
-    await rpc('save_member', { p_id: null, p_name: name.value, p_title: title.value, p_active: true }); await reload(); });
-  dialog('名單', el('div', { className: 'list' }, ...members.map(m => {
-    const b = el('button', { textContent: '移出' });
-    b.onclick = busy(b, async () => { if (!await ask(`把${m.name}移出名單？`, '移出')) return editPeople();
-      await rpc('save_member', { p_id: m.id, p_name: m.name, p_title: m.title, p_active: false }); await reload(); });
-    const k = el('button', { textContent: m.has_pw ? '改密碼' : '設密碼', className: m.has_pw ? '' : 'on',
-      onclick: () => editPw(`${m.name}的密碼`, 6, p => rpc('set_member_pw', { p_id: m.id, p_new: p })) });
-    const u = el('button', { textContent: '規則', className: Object.keys(m.rules || {}).length ? 'on' : '', onclick: () => editRules(m) });
-    return el('div', { className: 'person' }, el('span', { textContent: m.name }), u, k, b);
-  })), el('div', { className: 'two' }, name, title), el('div', { className: 'two' }, own, add));
+    await rpc('save_member', { p_id: null, p_name: name.value, p_title: title.value, p_active: true }); await reload(); editPeople(); });
+  dialog('名單', el('div', { className: 'list' }, ...members.map(m => el('div', { className: 'person' },
+    el('span', { textContent: m.name }),
+    el('span', { className: 'sub', textContent: !m.account ? '沒有帳號' : !m.has_pw ? '沒有密碼' : m.must_change ? '還沒改密碼' : '' }),
+    el('button', { textContent: '設定', onclick: () => editPerson(m) })))),
+    el('div', { className: 'two' }, name, title), add,
+    el('div', { className: 'two' }, el('button', { textContent: '預設密碼', onclick: editDefault }),
+      el('button', { textContent: '改我的密碼', onclick: () => editMyPw(editPeople) })));
 }
-function editRules(m) {
+function editPerson(m) {
   const v = { ...m.rules };
   const t = [['late', '晚班優先'], ['no_close', '不做報表'], ['weekend', '只排假日']].map(([k, n]) => {
     const b = el('button', { textContent: n, className: v[k] ? 'on' : '', onclick: () => { v[k] = !v[k]; b.classList.toggle('on', v[k]); } }); return b;
   });
+  const acct = el('input', { value: m.account || '', placeholder: '帳號', ariaLabel: '帳號', maxLength: 40, autocomplete: 'off', autocapitalize: 'off' });
   const day = el('input', { type: 'date', value: v.train_to || '', ariaLabel: '可獨立派單日' });
   const ok = el('button', { className: 'main', textContent: '儲存' });
-  ok.onclick = busy(ok, async () => { await rpc('save_rules', { p_id: m.id, p_rules: { ...v, train_to: day.value } });
-    members = (await rpc('login')).members; drawGrid(); editPeople(); });
-  dialog(m.name, el('div', { className: 'three' }, ...t), el('span', { className: 'sub', textContent: '可獨立派單日' }), day, ok);
+  ok.onclick = busy(ok, async () => {
+    const a = acct.value.trim();
+    if (m.is_admin && !a) return toast('你的帳號不能空白');
+    if (a !== (m.account || '')) await rpc('save_account', { p_id: m.id, p_account: a });
+    if (m.is_admin && a !== m.account) { pw = cred(a, pw.slice(pw.indexOf('\n') + 1)); sessionStorage.setItem('shift-pw', pw); }
+    await rpc('save_rules', { p_id: m.id, p_rules: { ...v, train_to: day.value } });
+    await reload(); editPeople(); });
+  const reset = el('button', { textContent: '重設密碼' }), out = el('button', { textContent: '移出' });
+  reset.onclick = busy(reset, async () => { if (!await ask(`把${m.name}改回預設密碼？`, '重設')) return editPerson(m);
+    await rpc('reset_pw', { p_id: m.id }); await reload(); toast('已改回預設密碼'); editPeople(); });
+  out.onclick = busy(out, async () => { if (!await ask(`把${m.name}移出名單？`, '移出')) return editPerson(m);
+    await rpc('save_member', { p_id: m.id, p_name: m.name, p_title: m.title, p_active: false }); await reload(); editPeople(); });
+  dialog(m.name, acct, el('div', { className: 'three' }, ...t), el('span', { className: 'sub', textContent: '可獨立派單日' }), day,
+    ...(m.is_admin ? [] : [el('div', { className: 'two' }, reset, out)]), ok);
 }
-function editPw(title, min, save) {
-  const i = el('input', { placeholder: `至少 ${min} 個字`, ariaLabel: title, maxLength: 64, autocomplete: 'off' });
-  const ok = el('button', { className: 'main', textContent: '儲存' });
-  ok.onclick = busy(ok, async () => { if (i.value.length < min) return toast(`至少 ${min} 個字`);
-    await save(i.value); members = (await rpc('login')).members; toast('密碼設好了'); editPeople(); });
-  dialog(title, i, ok); i.focus();
+function editDefault() {
+  const i = el('input', { placeholder: '預設密碼（至少 8 個字）', ariaLabel: '預設密碼', maxLength: 64, autocomplete: 'off' });
+  const ok = el('button', { className: 'main', textContent: '套用到還沒改密碼的人' });
+  ok.onclick = busy(ok, async () => { const n = await rpc('set_default', { p_new: i.value }); await reload(); toast(`已套用到 ${n} 人`); editPeople(); });
+  dialog('預設密碼', i, ok); i.focus();
+}
+function editMyPw(done) {
+  const f = t => el('input', { type: 'password', autocomplete: 'new-password', placeholder: t, ariaLabel: t, maxLength: 64 });
+  const a = f('新密碼（至少 8 個字）'), b = f('再輸入一次'), ok = el('button', { className: 'main', textContent: '改密碼' });
+  ok.onclick = busy(ok, async () => { if (a.value !== b.value) return toast('兩次輸入不一樣'); await changePw(a.value); toast('密碼改好了'); done(); });
+  dialog('改密碼', a, b, ok); a.focus();
 }
 
 const saved = sessionStorage.getItem('shift-pw');
