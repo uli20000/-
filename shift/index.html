@@ -408,7 +408,8 @@ $('#facts').onclick = () => {
     ...block(`${boss ? boss.name : ''}值班`, boss ? days.filter(d => S.parse(sched[boss.id][d])).map(d => `${md(d)}（${WD[S.weekday(d)]}）${sched[boss.id][d]}`) : []),
     ...block('12 小時', res.long.map(x => `${x.m.name} ${x.days.map(md).join('、')}`)),
     ...block('一週上六天', res.six.map(x => `${x.m.name} ${md(x.day)} 那週`)),
-    ...block('報表要換人', res.close.map(md))];
+    ...block('報表要換人', res.close.map(md)),
+    ...block('沒有人帶訓', res.alone.map(md))];
   dialog('整理', el('div', { className: 'facts' }, ...(kids.length ? kids : [el('div', { textContent: '沒有要處理的' })])));
 };
 
@@ -443,7 +444,7 @@ function editPeople() {
 }
 function editPerson(m) {
   const v = { ...m.rules };
-  const t = [['late', '晚班優先'], ['no_close', '不做報表'], ['weekend', '只排假日']].map(([k, n]) => {
+  const t = [['late', '晚班優先'], ['no_close', '不做報表'], ['no_train', '不帶訓'], ['weekend', '只排假日']].map(([k, n]) => {
     const b = el('button', { textContent: n, className: v[k] ? 'on' : '', onclick: () => { v[k] = !v[k]; b.classList.toggle('on', v[k]); } }); return b;
   });
   const acct = el('input', { value: m.account || '', placeholder: '帳號', ariaLabel: '帳號', maxLength: 40, autocomplete: 'off', autocapitalize: 'off' });
@@ -461,7 +462,7 @@ function editPerson(m) {
     await rpc('reset_pw', { p_id: m.id }); await reload(); toast('已改回預設密碼'); editPeople(); });
   out.onclick = busy(out, async () => { if (!await ask(`把${m.name}移出名單？`, '移出')) return editPerson(m);
     await rpc('save_member', { p_id: m.id, p_name: m.name, p_title: m.title, p_active: false }); await reload(); editPeople(); });
-  dialog(m.name, acct, el('div', { className: 'three' }, ...t), el('span', { className: 'sub', textContent: '可獨立派單日' }), day,
+  dialog(m.name, acct, el('div', { className: 'two' }, ...t), el('span', { className: 'sub', textContent: '可獨立派單日' }), day,
     ...(m.is_admin ? [] : [el('div', { className: 'two' }, reset, out)]), ok);
 }
 function editDefault() {

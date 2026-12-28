@@ -44,6 +44,8 @@
   const rule = m => m.rules || {};
   const training = (m, d) => !!rule(m).train_to && d < rule(m).train_to;   // 還不能獨立派單
 
+  const canTrain = (m, d) => !training(m, d) && !rule(m).no_train;
+
   function coverage(shifts) {
     const cov = new Array(CLOSE - OPEN).fill(0);
     shifts.forEach(s => { if (s) for (let h = s[0]; h < s[1]; h++) cov[h - OPEN]++; });
@@ -67,14 +69,14 @@
     let best = null, top = 0;
     members.forEach(m => {
       const s = parse((sched[m.id] || {})[d]);
-      if (!s || training(m, d)) return;
+      if (!s || !canTrain(m, d)) return;
       const v = Math.min(s[1], t[1]) - Math.max(s[0], t[0]) - (isBoss(m) ? .5 : 0);
       if (v > top) { top = v; best = m; }
     });
     return best;
   }
 
-  /* members:[{id,title,rules:{late,no_close,weekend,train_to}}]  avail／prev／pins:{memberId:{date:code}}
+  /* members:[{id,title,rules:{late,no_close,no_train,weekend,train_to}}]  avail／prev／pins:{memberId:{date:code}}
      prev＝之前排好的班（算連上天數）；pins＝不能動的班；days＝要排的連續日期
      回傳 { sched, ask:[{day,code}] }，ask 是需要總經理值班的日子 */
   function schedule({ members, avail, prev = {}, pins = {}, days, lastNeed = 1, useBoss = true }) {
@@ -93,12 +95,13 @@
     }));
 
     function local(codes, i) {
-      const d = days[i], cov = new Array(CLOSE - OPEN).fill(0), tr = [];
+      const d = days[i], cov = new Array(CLOSE - OPEN).fill(0), mate = new Array(CLOSE - OPEN).fill(0), tr = [];
       let cost = 0, closer = false, anyClose = false;
       for (let j = 0; j < N; j++) {
         const s = parse(codes[j]), m = members[j];
         if (!s) continue;
         if (training(m, d)) tr.push(s); else for (let h = s[0]; h < s[1]; h++) cov[h - OPEN]++;
+        if (canTrain(m, d)) for (let h = s[0]; h < s[1]; h++) mate[h - OPEN]++;
         if (s[1] === CLOSE) { anyClose = true; if (!rule(m).no_close && !training(m, d)) closer = true; }
         if (!flex[j][i]) continue;
         const t = type(codes[j]);
@@ -110,7 +113,7 @@
         const short = needAt(k, lastNeed) - n;
         if (short > 0) cost += short * COST.short + (n ? 0 : COST.none);
       });
-      tr.forEach(s => { for (let h = s[0]; h < s[1]; h++) if (!cov[h - OPEN]) cost += COST.alone; });
+      tr.forEach(s => { for (let h = s[0]; h < s[1]; h++) if (!mate[h - OPEN]) cost += COST.alone; });
       if (anyClose && !closer) cost += COST.close;
       return cost;
     }
@@ -226,12 +229,13 @@
     days.forEach(d => {
       const cov = coverage(members.filter(m => !training(m, d)).map(m => parse(get(m, d))));
       byDay[d] = { cov, gaps: gaps(cov, lastNeed) };
+      const mate = coverage(members.filter(m => canTrain(m, d)).map(m => parse(get(m, d))));
       const last = members.filter(m => (parse(get(m, d)) || [])[1] === CLOSE);
       if (last.length && last.every(m => rule(m).no_close || training(m, d))) close.push(d);
       members.forEach(m => {
         const t = trainer(members, sched, m, d), s = training(m, d) && parse(get(m, d));
         if (t) { (pair[m.id] ||= {})[d] = true; (pair[t.id] ||= {})[d] = true; }
-        if (s) for (let h = s[0]; h < s[1]; h++) if (!cov[h - OPEN]) { alone.push(d); break; }
+        if (s) for (let h = s[0]; h < s[1]; h++) if (!mate[h - OPEN]) { alone.push(d); break; }
       });
     });
     members.forEach(m => {
