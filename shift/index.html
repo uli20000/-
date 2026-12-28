@@ -148,6 +148,7 @@ const S = Scheduler, WD = '一二三四五六日';
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
 let pw = '', role = '', members = [], me = null, view = 'avail';
 let ym = nextMonth(), days = [], mine = {}, locked = new Set(), dirty = {}, brush = 'ALL', custom = '';
+let picked = false;
 let avail = {}, sched = {}, pins = {}, notes = {}, lastNeed = 1;
 
 function nextMonth() {            // 預設填下個月（台北時間）
@@ -274,6 +275,7 @@ async function loadMonth() {
     members.forEach(m => { avail[m.id] = {}; sched[m.id] = {}; pins[m.id] = {}; });
     r.avail.forEach(([m, d, c]) => { if (avail[m]) avail[m][d] = c; });
     r.sched.forEach(([m, d, c, p]) => { if (sched[m]) { sched[m][d] = c; if (p) pins[m][d] = c; } });
+    if (!picked && hasSched(days)) view = 'sched';   // 有班表就先看班表
     drawGrid();
   } else if (me) {
     const r = await rpc('mine', { p_member: me.id, ...range });
@@ -338,7 +340,7 @@ function drawGrid() {
   }))] : [];
   $('#grid').replaceChildren(el('thead', {}, head), el('tbody', {}, note, ...foot, ...rows));
 }
-$$('[data-v]').forEach(b => { b.onclick = () => { view = b.dataset.v; drawGrid(); }; });
+$$('[data-v]').forEach(b => { b.onclick = () => { picked = true; view = b.dataset.v; drawGrid(); }; });
 $$('[data-need]').forEach(b => { b.onclick = busy(b, async () => { await rpc('set_last_need', { p_need: +b.dataset.need }); lastNeed = +b.dataset.need; drawGrid(); }); });
 
 function editNote(d) {
