@@ -132,6 +132,7 @@ dialog h2{font-size:18px;text-align:center}
     <button class="main" id="run">排班</button>
     <button id="facts">整理</button>
     <button id="export">匯出 Excel</button>
+    <button id="clear">清空班表</button>
     <button id="people">名單</button>
   </div>
   <div class="scroll"><table id="grid"></table></div>
@@ -317,11 +318,13 @@ $('#send').onclick = async () => {
 
 /* ---------- 管理 ---------- */
 const hasSched = list => list.some(d => members.some(m => sched[m.id][d]));
-const weeks = () => { const o = []; for (let i = 0; i < days.length; i += 7) o.push(days.slice(i, i + 7)); return o; };
+// 這天排過了：有自動排的班，或有給班的人都有班（只先點了幾格行政或固定班不算）
+const isDone = d => hasSched([d]) && (members.some(m => sched[m.id][d] && pins[m.id][d] === undefined) || members.every(m => sched[m.id][d] || !avail[m.id][d]));
 function drawGrid() {
   $$('[data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === view));
   $$('[data-need]').forEach(b => b.classList.toggle('on', +b.dataset.need === lastNeed));
   const isS = view === 'sched', data = isS ? sched : avail;
+  $('#clear').hidden = !isS || !hasSched(days);
   const res = S.check({ members, avail, sched, days, lastNeed });
   const head = el('tr', {}, el('th', { textContent: '日期' }), ...days.map(d => el('th', {}, String(+d.slice(8)), el('small', { textContent: WD[S.weekday(d)] }))));
   const note = el('tr', {}, el('th', { textContent: '特殊事項' }), ...days.map(d => el('td', { className: 'note' },
@@ -371,8 +374,8 @@ function editCell(m, d) {
 
 $('#run').onclick = busy($('#run'), async () => {
   if (!days.some(d => members.some(m => avail[m.id][d]))) return toast('這個月還沒有人給班');
-  let todo = weeks().filter(w => !hasSched(w)).flat();
-  if (!todo.length) {
+  let todo = days.filter(d => !isDone(d));
+  if (!todo.some(d => members.some(m => avail[m.id][d]))) {   // 有給班的日子都排過了
     if (!await ask('重排這個月？手動改過的班會留著', '重排')) return;
     todo = days.filter(d => d.startsWith(monthKey()));
   }
@@ -392,6 +395,22 @@ $('#run').onclick = busy($('#run'), async () => {
   const res = S.check({ members, avail, sched, days, lastNeed }), n = days.filter(d => res.byDay[d].gaps.length).length;
   toast(n ? `排好了，有 ${n} 天人不夠` : '排好了，每小時人數都夠');
 });
+// 清空這個月的班表；給班都留著
+$('#clear').onclick = async () => {
+  const month = days.filter(d => d.startsWith(monthKey()));
+  const cells = all => members.flatMap(m => month.filter(d => sched[m.id][d] && (all || pins[m.id][d] === undefined)).map(d => [m.id, d, '', false]));
+  const auto = cells(false), every = cells(true), hand = every.length - auto.length;
+  if (!every.length) return toast('這個月沒有班表');
+  const wipe = async rows => {
+    try { await rpc('save_sched', { p_rows: rows }); } catch (x) { await loadMonth(); throw x; }
+    rows.forEach(([m, d]) => { sched[m][d] = ''; delete pins[m][d]; });
+    $('#dlg').close(); drawGrid(); toast('已清空，給班都還在');
+  };
+  const a = el('button', { className: 'main', textContent: '只清自動排的' }), b = el('button', { textContent: '全部清空' });
+  a.disabled = !auto.length; a.onclick = busy(a, () => wipe(auto));
+  b.onclick = busy(b, async () => { if (hand && !await ask(`手動改的 ${hand} 格也會清掉，要全部清空嗎？`, '全部清空')) return; await wipe(every); });
+  dialog(`清空 ${ym[1]} 月班表`, ...(hand ? [a, b] : [b]), el('button', { textContent: '取消', onclick: () => $('#dlg').close() }));
+};
 // 其他人都補不了的日子，先問總經理
 const askBoss = list => new Promise(ok => {
   let v = false;
