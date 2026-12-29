@@ -53,7 +53,8 @@ main>*{min-width:0}
 .three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .three button{padding:0}
 .two.odd>:last-child{grid-column:1/-1}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.two input[type=date]{min-width:0;width:100%;padding:0 6px;font-size:16px}
 .six{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
 .bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px}
 .seg{display:inline-flex;gap:6px}
@@ -144,8 +145,8 @@ dialog h2{font-size:18px;text-align:center}
 <div id="toast" role="status" popover="manual"></div>
 
 <script src="config.js"></script>
-<script src="scheduler.js?v=13"></script>
-<script src="excel.js?v=11"></script>
+<script src="scheduler.js?v=14"></script>
+<script src="excel.js?v=14"></script>
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const S = Scheduler, WD = '一二三四五六日';
@@ -338,7 +339,7 @@ function drawGrid() {
       const c = data[m.id][d] || '', bad = isS && res.bad[m.id][d];
       return el('td', { className: bad ? 'bad' : kind(c), title: bad || '' },
         el('button', { ariaLabel: `${m.name} ${d} ${c || '空白'}`, onclick: () => editCell(m, d) }, isS ? c : show(c),
-          ...(isS && (res.pair[m.id] || {})[d] ? [el('small', { textContent: 'T-RD' })] : [])));
+          ...(isS && (res.mark[m.id] || {})[d] || []).map(t => el('small', { textContent: t }))));
     }));
   });
   const foot = isS && hasSched(days) ? [el('tr', {}, el('th', { textContent: '值班人數' }), ...days.map(d => {
@@ -492,6 +493,7 @@ function editPerson(m) {
   const ranks = [1, 2, 3, 4, 5, 6].map(n => el('button', { textContent: n, className: v.close_rank === n ? 'on' : '', onclick: () => {
     v.close_rank = v.close_rank === n ? null : n; ranks.forEach((b, i) => b.classList.toggle('on', v.close_rank === i + 1)); } }));
   const acct = el('input', { value: m.account || '', placeholder: '帳號', ariaLabel: '帳號', maxLength: 40, autocomplete: 'off', autocapitalize: 'off' });
+  const from = el('input', { type: 'date', value: v.train_from || '', ariaLabel: '訓練開始日' });
   const day = el('input', { type: 'date', value: v.train_to || '', ariaLabel: '可獨立派單日' });
   const ok = el('button', { className: 'main', textContent: '儲存' });
   ok.onclick = busy(ok, async () => {
@@ -499,7 +501,7 @@ function editPerson(m) {
     if (m.is_admin && !a) return toast('你的帳號不能空白');
     if (a !== (m.account || '')) await rpc('save_account', { p_id: m.id, p_account: a });
     if (m.is_admin && a !== m.account) { pw = cred(a, pw.slice(pw.indexOf('\n') + 1)); sessionStorage.setItem('shift-pw', pw); }
-    await rpc('save_rules', { p_id: m.id, p_rules: { ...v, train_to: day.value } });
+    await rpc('save_rules', { p_id: m.id, p_rules: { ...v, train_from: from.value, train_to: day.value } });
     await reload(); editPeople(); });
   const reset = el('button', { textContent: '重設密碼' }), out = el('button', { textContent: '移出' });
   reset.onclick = busy(reset, async () => { if (!await ask(`把${m.name}改回預設密碼？`, '重設')) return editPerson(m);
@@ -507,7 +509,8 @@ function editPerson(m) {
   out.onclick = busy(out, async () => { if (!await ask(`把${m.name}移出名單？`, '移出')) return editPerson(m);
     await rpc('save_member', { p_id: m.id, p_name: m.name, p_title: m.title, p_active: false }); await reload(); editPeople(); });
   dialog(m.name, acct, el('div', { className: 'two odd' }, ...t), el('span', { className: 'sub', textContent: '報表順序' }), el('div', { className: 'six' }, ...ranks),
-    el('span', { className: 'sub', textContent: '可獨立派單日' }), day,
+    el('div', { className: 'two' }, el('span', { className: 'sub', textContent: '訓練開始日' }), el('span', { className: 'sub', textContent: '可獨立派單日' }), from, day),
+   
     ...(m.is_admin ? [] : [el('div', { className: 'two' }, reset, out)]), ok);
 }
 function editDefault() {

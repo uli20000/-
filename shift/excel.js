@@ -21,9 +21,9 @@
     });
     return out;
   }
-  // 上排寫實際排的班，下排只寫 T-RD（帶訓的兩個人）或 S（行政日）；給班另外看給班分頁
-  const schedCell = (avail, sched, pair, rest) => (m, d) => {
-    const a = (avail[m.id] || {})[d], c = (sched[m.id] || {})[d] || '', td = (pair[m.id] || {})[d] ? 'T-RD' : '', [x, y] = paint(c);
+  // 上排寫實際排的班，下排只寫 T-1、T-RD、報表或 S（行政日）；給班另外看給班分頁
+  const schedCell = (avail, sched, mark, rest) => (m, d) => {
+    const a = (avail[m.id] || {})[d], c = (sched[m.id] || {})[d] || '', td = ((mark[m.id] || {})[d] || []).join('\n'), [x, y] = paint(c);
     const admin = c === Scheduler.ADMIN, s = admin || Scheduler.isBoss(m) && a === Scheduler.ADMIN && c && c !== '休';
     return [admin ? 1019 : c === '休' ? rest[m.id][d] || '休' : c, s ? 'S' : td, x, Scheduler.type(c) === 'N' ? y : null];
   };
@@ -60,7 +60,7 @@
       days.forEach((d, i) => {
         const [up, low, a, b] = cell(m, d);
         put(r, i + 2, val(up), 16, bad && bad[m.id][d] ? RED : a);
-        put(r + 1, i + 2, val(low), /T-RD/.test(low) ? 14 : 16, bad && bad[m.id][d] ? RED : b);
+        put(r + 1, i + 2, val(low), /T-|\n/.test(low) ? 14 : 16, bad && bad[m.id][d] ? RED : b);
       });
     });
     border(ws, 4 + members.length * 2, days, r => r === 1 || (r >= 4 && r % 2 === 0), r => r > 4 && r % 2 === 1);
@@ -115,7 +115,7 @@
     const days = all.filter(d => d.startsWith(month));   // 只出這個月，前後週的日子不列
     const wb = new ExcelJS.Workbook();
     if (sched) {
-      addGrid(wb, `${label}班表`, { days, members, cell: schedCell(avail, sched, result.pair, restLabels(members, sched, all, rest)), notes, bad: result.bad });
+      addGrid(wb, `${label}班表`, { days, members, cell: schedCell(avail, sched, result.mark, restLabels(members, sched, all, rest)), notes, bad: result.bad });
       addCoverage(wb, `${label}每小時人數`, { days, result, lastNeed });
     }
     const boss = members.find(Scheduler.isBoss);

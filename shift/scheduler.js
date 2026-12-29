@@ -83,7 +83,7 @@
     return best;
   }
 
-  /* members:[{id,title,rules:{late,no_close,no_train,weekend,two_off,train_to,close_rank}}]  avail／prev／pins:{memberId:{date:code}}
+  /* members:[{id,title,rules:{late,no_close,no_train,weekend,two_off,train_from,train_to,close_rank}}]  avail／prev／pins:{memberId:{date:code}}
      prev＝之前排好的班（算連上天數）；pins＝不能動的班；days＝要排的連續日期
      回傳 { sched, ask:[{day,code}] }，ask 是需要總經理值班的日子 */
   function schedule({ members, avail, prev = {}, pins = {}, days, lastNeed = 1, useBoss = true }) {
@@ -266,10 +266,32 @@
     return { sched, ask };
   }
 
+  // 每天的標示：受訓的人 T-1、T-2…（從訓練開始日算），帶的人 T-RD，做報表的人「報表」
+  function marks({ members, sched, days, put }) {
+    const get = (m, d) => parse((sched[m.id] || {})[d]), nth = {};
+    const learning = (m, d) => training(m, d) && d >= (rule(m).train_from || '') && !!get(m, d);
+    const ranked = members.some(m => rule(m).close_rank);
+    days.forEach(d => {
+      const learn = members.filter(m => learning(m, d)), lead = [], last = m => (get(m, d) || [])[1] === CLOSE;
+      learn.forEach(m => {
+        const t = trainer(members, sched, m, d);
+        nth[m.id] = (nth[m.id] || 0) + 1;
+        put(m, d, rule(m).train_from && rule(m).train_from < days[0] ? 'T' : `T-${nth[m.id]}`);
+        if (t && !lead.includes(t)) { lead.push(t); put(t, d, 'T-RD'); }
+      });
+      // 受訓的人留到最後就由他練報表，帶的人有報表順序才一起做；沒有的話由順序最前面的一個人做
+      const study = learn.filter(last);
+      const who = study.length ? [...study, ...lead.filter(m => last(m) && rule(m).close_rank)]
+        : members.filter(m => last(m) && !training(m, d)).sort((a, b) => closeCost(a, ranked) + isBoss(a) - closeCost(b, ranked) - isBoss(b)).slice(0, 1);
+      who.forEach(m => put(m, d, '報表'));
+    });
+  }
+
   // 檢查：每天缺口、不在給班時段、連七，以及要留意的名單
   function check({ members, avail, sched, days, lastNeed = 1 }) {
     const get = (m, d) => (sched[m.id] || {})[d] || '';
-    const byDay = {}, bad = {}, long = [], six = [], close = [], alone = [], pair = {};
+    const byDay = {}, bad = {}, long = [], six = [], close = [], alone = [], mark = {};
+    const put = (m, d, t) => ((mark[m.id] ||= {})[d] ||= []).push(t);
     days.forEach(d => {
       const cov = coverage(members.filter(m => !training(m, d)).map(m => parse(get(m, d))));
       byDay[d] = { cov, gaps: gaps(cov, lastNeed) };
@@ -277,11 +299,11 @@
       const last = members.filter(m => (parse(get(m, d)) || [])[1] === CLOSE);
       if (last.length && last.every(m => rule(m).no_close || training(m, d))) close.push(d);
       members.forEach(m => {
-        const t = trainer(members, sched, m, d), s = training(m, d) && parse(get(m, d));
-        if (t) { (pair[m.id] ||= {})[d] = true; (pair[t.id] ||= {})[d] = true; }
+        const s = training(m, d) && parse(get(m, d));
         if (s) for (let h = s[0]; h < s[1]; h++) if (!mate[h - OPEN]) { alone.push(d); break; }
       });
     });
+    marks({ members, sched, days, put });
     members.forEach(m => {
       bad[m.id] = {};
       const l = days.filter(d => hours(get(m, d)) >= MAX_HOURS);
@@ -297,7 +319,7 @@
         if (i % 7 === 0 && days.slice(i, i + 7).filter(x => working(get(m, x))).length === 6) six.push({ m, day: d });
       });
     });
-    return { byDay, bad, long, six, close, alone, pair };
+    return { byDay, bad, long, six, close, alone, mark };
   }
 
   return { OPEN, CLOSE, ADMIN, working, addDays, weekday, monthDays, parse, toCode, type, isBoss, training, trainer, coverage, gaps, schedule, check };
