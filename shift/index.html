@@ -144,7 +144,7 @@ dialog h2{font-size:18px;text-align:center}
 
 <script src="config.js"></script>
 <script src="scheduler.js"></script>
-<script src="excel.js"></script>
+<script src="excel.js?v=10"></script>
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const S = Scheduler, WD = '一二三四五六日';
@@ -460,7 +460,7 @@ const loadExcel = () => excelLib ||= new Promise((ok, no) => document.head.appen
 $('#export').onclick = busy($('#export'), async () => {
   await loadExcel();
   const label = `${String(ym[0]).slice(2)}M${ym[1]}`;
-  const wb = buildWorkbook({ label, days, members, avail, sched: hasSched(days) ? sched : null, notes, lastNeed,
+  const wb = buildWorkbook({ label, month: monthKey(), days, members, avail, sched: hasSched(days) ? sched : null, notes, lastNeed,
     result: S.check({ members, avail, sched, days, lastNeed }) });
   const blob = new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const a = el('a', { href: URL.createObjectURL(blob), download: `M${String(ym[1]).padStart(2, '0')}_管理組班表_${ym[0]}.xlsx` });
