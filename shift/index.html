@@ -133,6 +133,7 @@ dialog h2{font-size:18px;text-align:center}
     <button id="facts">整理</button>
     <button id="export">匯出 Excel</button>
     <button id="clear">清空班表</button>
+    <button id="undo">復原</button>
     <button id="people">名單</button>
   </div>
   <div class="scroll"><table id="grid"></table></div>
@@ -325,6 +326,7 @@ function drawGrid() {
   $$('[data-need]').forEach(b => b.classList.toggle('on', +b.dataset.need === lastNeed));
   const isS = view === 'sched', data = isS ? sched : avail;
   $('#clear').hidden = !isS || !hasSched(days);
+  $('#undo').hidden = !isS || !history().length;
   const res = S.check({ members, avail, sched, days, lastNeed });
   const head = el('tr', {}, el('th', { textContent: '日期' }), ...days.map(d => el('th', {}, String(+d.slice(8)), el('small', { textContent: WD[S.weekday(d)] }))));
   const note = el('tr', {}, el('th', { textContent: '特殊事項' }), ...days.map(d => el('td', { className: 'note' },
@@ -389,11 +391,31 @@ $('#run').onclick = busy($('#run'), async () => {
   let r = plan(true);
   if (r.ask.length && !await askBoss(r.ask)) r = plan(false);
   const rows = members.flatMap(m => todo.map(d => [m.id, d, r.sched[m.id][d], pins[m.id][d] !== undefined]));
-  try { await rpc('save_sched', { p_rows: rows }); } catch (x) { await loadMonth(); throw x; }
-  rows.forEach(([m, d, c]) => { sched[m][d] = c; });
+  await write('排班', rows);
   view = 'sched'; drawGrid();
   const res = S.check({ members, avail, sched, days, lastNeed }), n = days.filter(d => res.byDay[d].gaps.length).length;
   toast(n ? `排好了，有 ${n} 天人不夠` : '排好了，每小時人數都夠');
+});
+// 整批寫入前先留底（這台裝置、每月最近 10 次），按「復原」一次退一步
+const undoKey = () => 'shift-undo-' + monthKey();
+const history = () => { try { return JSON.parse(localStorage.getItem(undoKey())) || []; } catch { return []; } };
+const setCells = rows => rows.forEach(([m, d, c, p]) => { sched[m][d] = c; if (c && p) pins[m][d] = c; else delete pins[m][d]; });
+const cell = (m, d) => [sched[m][d] || '', !!sched[m][d] && pins[m][d] !== undefined];
+async function write(what, rows) {
+  const old = history(), at = new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  const cells = rows.map(([m, d, c, p]) => [m, d, ...cell(m, d), c, !!c && !!p]);
+  try { localStorage.setItem(undoKey(), JSON.stringify([...old, { what, at, cells }].slice(-10))); } catch { throw new Error('沒辦法留底，先不動班表'); }
+  try { await rpc('save_sched', { p_rows: rows }); } catch (x) { localStorage.setItem(undoKey(), JSON.stringify(old)); await loadMonth(); throw x; }
+  setCells(rows);
+}
+$('#undo').onclick = busy($('#undo'), async () => {
+  const last = history().at(-1);
+  if (!last || !await ask(`回到 ${last.at} ${last.what}前？`, '復原')) return;
+  await loadMonth();   // 先讀最新班表；之後手動改過的格子不動
+  const rows = last.cells.filter(([m, d, , , c, p]) => sched[m] && String(cell(m, d)) === String([c, p])).map(([m, d, c, p]) => [m, d, c, p]);
+  if (rows.length) await rpc('save_sched', { p_rows: rows });
+  setCells(rows); localStorage.setItem(undoKey(), JSON.stringify(history().slice(0, -1)));
+  drawGrid(); toast('已復原');
 });
 // 清空這個月的班表；給班都留著
 $('#clear').onclick = async () => {
@@ -402,8 +424,7 @@ $('#clear').onclick = async () => {
   const auto = cells(false), every = cells(true), hand = every.length - auto.length;
   if (!every.length) return toast('這個月沒有班表');
   const wipe = async rows => {
-    try { await rpc('save_sched', { p_rows: rows }); } catch (x) { await loadMonth(); throw x; }
-    rows.forEach(([m, d]) => { sched[m][d] = ''; delete pins[m][d]; });
+    await write('清空', rows);
     $('#dlg').close(); drawGrid(); toast('已清空，給班都還在');
   };
   const a = el('button', { className: 'main', textContent: '只清自動排的' }), b = el('button', { textContent: '全部清空' });
