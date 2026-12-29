@@ -7,7 +7,6 @@
 
   // 早班黃、晚班藍、一整天上黃下藍、休灰
   const paint = c => c === '休' ? [GREY, GREY] : c === Scheduler.ADMIN ? [YELLOW, YELLOW] : ({ E: [YELLOW, YELLOW], L: [BLUE, BLUE], N: [YELLOW, BLUE] })[Scheduler.type(c)] || [null, null];
-  const plain = c => c !== 'ALL' && Scheduler.parse(c) ? Scheduler.toCode(Scheduler.parse(c)) : c;
   // 每週第一個休寫「例」，其他寫「休」；總經理都寫「休」；同一週前面有空白就不判斷
   function restLabels(members, sched, days, fixed) {
     const out = {};
@@ -22,13 +21,11 @@
     });
     return out;
   }
-  // 上排給班、下排實際排的班（跟給班一樣就不重複寫）；帶訓的兩個人下排寫 T-RD、行政日寫 S
+  // 上排寫實際排的班，下排只寫 T-RD（帶訓的兩個人）或 S（行政日）；給班另外看給班分頁
   const schedCell = (avail, sched, pair, rest) => (m, d) => {
-    const a = plain((avail[m.id] || {})[d] || ''), c = (sched[m.id] || {})[d] || '', td = (pair[m.id] || {})[d] ? 'T-RD' : '', [x, y] = paint(c);
-    const word = c === '休' ? rest[m.id][d] || '休' : c, split = c && c !== '休' && Scheduler.type(c) === 'N';
-    if (Scheduler.isBoss(m)) return [c === Scheduler.ADMIN ? 1019 : word || a, a === Scheduler.ADMIN && c !== '休' || c === Scheduler.ADMIN ? 'S' : td, x, split ? y : null];
-    if (a && c && a !== c) return [a, [word, td].filter(Boolean).join('\n'), split ? x : null, y];
-    return [word || a, td, x, split ? y : null];
+    const a = (avail[m.id] || {})[d], c = (sched[m.id] || {})[d] || '', td = (pair[m.id] || {})[d] ? 'T-RD' : '', [x, y] = paint(c);
+    const admin = c === Scheduler.ADMIN, s = admin || Scheduler.isBoss(m) && a === Scheduler.ADMIN && c && c !== '休';
+    return [admin ? 1019 : c === '休' ? rest[m.id][d] || '休' : c, s ? 'S' : td, x, Scheduler.type(c) === 'N' ? y : null];
   };
   const availCell = avail => (m, d) => { const c = (avail[m.id] || {})[d] || ''; return [c, '', c === '休' ? GREY : c === Scheduler.ADMIN ? YELLOW : null, null]; };
 
