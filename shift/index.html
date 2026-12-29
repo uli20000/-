@@ -54,6 +54,7 @@ main>*{min-width:0}
 .three button{padding:0}
 .two.odd>:last-child{grid-column:1/-1}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.six{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
 .bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px}
 .seg{display:inline-flex;gap:6px}
 .scroll{overflow:auto;max-height:calc(100vh - 150px);border:1px solid var(--line2);border-radius:12px}
@@ -143,7 +144,7 @@ dialog h2{font-size:18px;text-align:center}
 <div id="toast" role="status" popover="manual"></div>
 
 <script src="config.js"></script>
-<script src="scheduler.js?v=12"></script>
+<script src="scheduler.js?v=13"></script>
 <script src="excel.js?v=11"></script>
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -488,6 +489,8 @@ function editPerson(m) {
   const t = [['late', '晚班優先'], ['no_close', '不做報表'], ['no_train', '不帶訓'], ['weekend', '只排假日'], ['two_off', '週休兩天']].map(([k, n]) => {
     const b = el('button', { textContent: n, className: v[k] ? 'on' : '', onclick: () => { v[k] = !v[k]; b.classList.toggle('on', v[k]); } }); return b;
   });
+  const ranks = [1, 2, 3, 4, 5, 6].map(n => el('button', { textContent: n, className: v.close_rank === n ? 'on' : '', onclick: () => {
+    v.close_rank = v.close_rank === n ? null : n; ranks.forEach((b, i) => b.classList.toggle('on', v.close_rank === i + 1)); } }));
   const acct = el('input', { value: m.account || '', placeholder: '帳號', ariaLabel: '帳號', maxLength: 40, autocomplete: 'off', autocapitalize: 'off' });
   const day = el('input', { type: 'date', value: v.train_to || '', ariaLabel: '可獨立派單日' });
   const ok = el('button', { className: 'main', textContent: '儲存' });
@@ -503,7 +506,8 @@ function editPerson(m) {
     await rpc('reset_pw', { p_id: m.id }); await reload(); toast('已改回預設密碼'); editPeople(); });
   out.onclick = busy(out, async () => { if (!await ask(`把${m.name}移出名單？`, '移出')) return editPerson(m);
     await rpc('save_member', { p_id: m.id, p_name: m.name, p_title: m.title, p_active: false }); await reload(); editPeople(); });
-  dialog(m.name, acct, el('div', { className: 'two odd' }, ...t), el('span', { className: 'sub', textContent: '可獨立派單日' }), day,
+  dialog(m.name, acct, el('div', { className: 'two odd' }, ...t), el('span', { className: 'sub', textContent: '報表順序' }), el('div', { className: 'six' }, ...ranks),
+    el('span', { className: 'sub', textContent: '可獨立派單日' }), day,
     ...(m.is_admin ? [] : [el('div', { className: 'two' }, reset, out)]), ok);
 }
 function editDefault() {

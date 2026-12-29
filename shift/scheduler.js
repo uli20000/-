@@ -44,6 +44,13 @@
   const rule = m => m.rules || {};
   const training = (m, d) => !!rule(m).train_to && d < rule(m).train_to;   // 還不能獨立派單
 
+  // 誰做報表：順序 1 最優先；沒設順序的排在後面，不做報表的最後
+  const closeCost = (m, ranked) => {
+    const k = rule(m).close_rank;
+    if (!ranked) return rule(m).no_close ? COST.close : 0;
+    return rule(m).no_close ? k ? 24 : 28 : k ? (k - 1) * 4 : 22;
+  };
+
   const canTrain = (m, d) => !training(m, d) && !rule(m).no_train;
 
   function coverage(shifts) {
@@ -76,7 +83,7 @@
     return best;
   }
 
-  /* members:[{id,title,rules:{late,no_close,no_train,weekend,two_off,train_to}}]  avail／prev／pins:{memberId:{date:code}}
+  /* members:[{id,title,rules:{late,no_close,no_train,weekend,two_off,train_to,close_rank}}]  avail／prev／pins:{memberId:{date:code}}
      prev＝之前排好的班（算連上天數）；pins＝不能動的班；days＝要排的連續日期
      回傳 { sched, ask:[{day,code}] }，ask 是需要總經理值班的日子 */
   function schedule({ members, avail, prev = {}, pins = {}, days, lastNeed = 1, useBoss = true }) {
@@ -94,15 +101,16 @@
       return SHIFTS;
     }));
 
+    const ranked = members.some(m => rule(m).close_rank);
     function local(codes, i) {
       const d = days[i], cov = new Array(CLOSE - OPEN).fill(0), mate = new Array(CLOSE - OPEN).fill(0), tr = [];
-      let cost = 0, closer = false, anyClose = false;
+      let cost = 0, closer = Infinity, anyClose = false;
       for (let j = 0; j < N; j++) {
         const s = parse(codes[j]), m = members[j];
         if (!s) continue;
         if (training(m, d)) tr.push(s); else for (let h = s[0]; h < s[1]; h++) cov[h - OPEN]++;
         if (canTrain(m, d)) for (let h = s[0]; h < s[1]; h++) mate[h - OPEN]++;
-        if (s[1] === CLOSE) { anyClose = true; if (!rule(m).no_close && !training(m, d)) closer = true; }
+        if (s[1] === CLOSE) { anyClose = true; if (!training(m, d)) closer = Math.min(closer, closeCost(m, ranked)); }
         if (!flex[j][i]) continue;
         const t = type(codes[j]);
         if (t === 'N') cost += COST.long;
@@ -114,7 +122,7 @@
         if (short > 0) cost += short * COST.short + (n ? 0 : COST.none);
       });
       tr.forEach(s => { for (let h = s[0]; h < s[1]; h++) if (!mate[h - OPEN]) cost += COST.alone; });
-      if (anyClose && !closer) cost += COST.close;
+      if (anyClose) cost += closer === Infinity ? ranked ? 28 : COST.close : closer;
       return cost;
     }
     // 某一天所有排法，好的在前
