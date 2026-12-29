@@ -52,6 +52,7 @@ main>*{min-width:0}
 .adm{background:var(--admb)!important;color:var(--adm)}
 .three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .three button{padding:0}
+.two.odd>:last-child{grid-column:1/-1}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px}
 .seg{display:inline-flex;gap:6px}
@@ -444,7 +445,7 @@ function editPeople() {
 }
 function editPerson(m) {
   const v = { ...m.rules };
-  const t = [['late', '晚班優先'], ['no_close', '不做報表'], ['no_train', '不帶訓'], ['weekend', '只排假日']].map(([k, n]) => {
+  const t = [['late', '晚班優先'], ['no_close', '不做報表'], ['no_train', '不帶訓'], ['weekend', '只排假日'], ['two_off', '週休兩天']].map(([k, n]) => {
     const b = el('button', { textContent: n, className: v[k] ? 'on' : '', onclick: () => { v[k] = !v[k]; b.classList.toggle('on', v[k]); } }); return b;
   });
   const acct = el('input', { value: m.account || '', placeholder: '帳號', ariaLabel: '帳號', maxLength: 40, autocomplete: 'off', autocapitalize: 'off' });
@@ -462,7 +463,7 @@ function editPerson(m) {
     await rpc('reset_pw', { p_id: m.id }); await reload(); toast('已改回預設密碼'); editPeople(); });
   out.onclick = busy(out, async () => { if (!await ask(`把${m.name}移出名單？`, '移出')) return editPerson(m);
     await rpc('save_member', { p_id: m.id, p_name: m.name, p_title: m.title, p_active: false }); await reload(); editPeople(); });
-  dialog(m.name, acct, el('div', { className: 'two' }, ...t), el('span', { className: 'sub', textContent: '可獨立派單日' }), day,
+  dialog(m.name, acct, el('div', { className: 'two odd' }, ...t), el('span', { className: 'sub', textContent: '可獨立派單日' }), day,
     ...(m.is_admin ? [] : [el('div', { className: 'two' }, reset, out)]), ok);
 }
 function editDefault() {

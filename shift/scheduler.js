@@ -4,7 +4,7 @@
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.Scheduler = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
-  const OPEN = 10, CLOSE = 23, MAX_RUN = 6, MAX_HOURS = 12, ADMIN = '行政', BOSS = '餐廳總經理';
+  const OPEN = 10, CLOSE = 23, MAX_RUN = 6, MAX_HOURS = 12, MAX_TWO_OFF = 5, ADMIN = '行政', BOSS = '餐廳總經理';
   const SHIFTS = ['1019', '1322', '1423', '1022', '1123'];   // ALL 的人可以排的班；後兩個是 12 小時，缺人才用
   // 分數越高越要避開；順序＝規則的先後
   const COST = { none: 4000, alone: 2000, short: 1000, boss: 400, long: 100, close: 12, swap: 10, swapRest: 4, late: 3 };
@@ -76,7 +76,7 @@
     return best;
   }
 
-  /* members:[{id,title,rules:{late,no_close,no_train,weekend,train_to}}]  avail／prev／pins:{memberId:{date:code}}
+  /* members:[{id,title,rules:{late,no_close,no_train,weekend,two_off,train_to}}]  avail／prev／pins:{memberId:{date:code}}
      prev＝之前排好的班（算連上天數）；pins＝不能動的班；days＝要排的連續日期
      回傳 { sched, ask:[{day,code}] }，ask 是需要總經理值班的日子 */
   function schedule({ members, avail, prev = {}, pins = {}, days, lastNeed = 1, useBoss = true }) {
@@ -129,8 +129,24 @@
       return list.map(codes => ({ codes, cost: local(codes, i) })).sort((a, b) => a.cost - b.cost).slice(0, n > 5 ? 80 : 300);
     }
 
-    // 連續 7 天都有班的人加一天休：只加在平日，挑影響最小的一天
     const daily = days.map((_, i) => combos(i));
+    // 週休兩天的人：五六日排滿，週一到週四留最需要的 1～2 天；缺人才多排，一週最多 5 天
+    members.forEach((m, j) => {
+      if (!rule(m).two_off) return;
+      const weeks = {};
+      days.forEach((d, i) => { (weeks[addDays(d, -weekday(d))] ||= []).push(i); });
+      Object.values(weeks).forEach(w => {
+        const on = w.filter(i => working(opts[j][i][0])), fixed = on.filter(i => weekday(days[i]) > 3 || pinned(m, days[i]) !== undefined);
+        const free = on.filter(i => !fixed.includes(i)).map(i => ({ i, v: combos(i, j)[0].cost - daily[i][0].cost })).sort((a, b) => b.v - a.v || b.i - a.i);
+        const early = fixed.filter(i => weekday(days[i]) < 4).length;
+        free.forEach(({ i, v }, n) => {
+          if (n + fixed.length < MAX_TWO_OFF && (n + early < 2 || v >= COST.short)) return;
+          opts[j][i] = ['休']; flex[j][i] = false; daily[i] = combos(i);
+        });
+      });
+    });
+
+    // 連續 7 天都有班的人加一天休：只加在平日，挑影響最小的一天
     members.forEach((m, j) => {
       if (isBoss(m)) return;
       for (let i = 0; i < D; i++) {
@@ -249,6 +265,7 @@
         run = working(c) ? run + 1 : 0;
         if (run > MAX_RUN) bad[m.id][d] = '連續上班超過 6 天';
         if (s && !(isBoss(m) && a !== '休') && (!r || s[0] < r[0] || s[1] > r[1])) bad[m.id][d] = '不在給班時段';
+        if (rule(m).two_off && working(c) && days.filter(x => addDays(x, -weekday(x)) === addDays(d, -weekday(d)) && working(get(m, x))).length > MAX_TWO_OFF) bad[m.id][d] = '一週沒休到兩天';
         if (i % 7 === 0 && days.slice(i, i + 7).filter(x => working(get(m, x))).length === 6) six.push({ m, day: d });
       });
     });
