@@ -146,6 +146,26 @@
       });
     });
 
+    // 其他人也盡量一週休兩天：只在週一到週四加休，那天不會缺人、也不會多出 12 小時班以上的代價才加
+    const REST_LIMIT = 2 * COST.long;   // 少休一天＝加班 8 小時，12 小時班＝加班 4 小時
+    const weekOf = {};
+    days.forEach((d, i) => { (weekOf[addDays(d, -weekday(d))] ||= []).push(i); });
+    Object.values(weekOf).filter(w => w.length === 7).forEach(w => {
+      for (;;) {
+        let best = null;
+        members.forEach((m, j) => {
+          if (isBoss(m) || w.filter(i => working(opts[j][i][0])).length <= MAX_TWO_OFF) return;
+          w.forEach(i => {
+            if (weekday(days[i]) > 3 || pinned(m, days[i]) !== undefined || !working(opts[j][i][0])) return;
+            const v = combos(i, j)[0].cost - daily[i][0].cost;
+            if (v < REST_LIMIT && (!best || v < best.v)) best = { i, j, v };
+          });
+        });
+        if (!best) break;
+        opts[best.j][best.i] = ['休']; flex[best.j][best.i] = false; daily[best.i] = combos(best.i);
+      }
+    });
+
     // 連續 7 天都有班的人加一天休：只加在平日，挑影響最小的一天
     members.forEach((m, j) => {
       if (isBoss(m)) return;
@@ -155,7 +175,7 @@
         while (run <= MAX_RUN && on(i - run)) run++;
         if (run <= MAX_RUN) continue;
         const win = []; for (let k = Math.max(0, i - MAX_RUN); k <= i; k++) if (pinned(m, days[k]) === undefined) win.push(k);
-        const wk = win.filter(k => weekday(days[k]) < 5), from = wk.length ? wk : win;
+        const wk = win.filter(k => weekday(days[k]) < 4), from = wk.length ? wk : win;
         if (!from.length) continue;
         let best = null;
         from.forEach(k => {
